@@ -168,7 +168,9 @@ pub fn filters(plan: &FirewallPlan) -> Vec<Filter> {
     link_rules(&mut out);
     for (v6, enabled) in [(false, plan.ipv4_enabled), (true, plan.ipv6_enabled)] {
         if !enabled {
-            for l in fam(v6) {
+            // Traffic layers only: refusing listen() would break dual-stack
+            // servers binding [::] (Linux drops packets, never binds).
+            for l in traffic(v6) {
                 out.push(f("family-disabled", l, Action::Block, W_FAMILY, vec![]));
             }
         }
@@ -714,6 +716,18 @@ mod tests {
         assert_eq!(decide(&fs, &p), Action::Block);
         let fwd = via_tunnel(pkt(Layer::ForwardV6, "[2001:db8::1]:443", PROTO_TCP));
         assert_eq!(decide(&fs, &fwd), Action::Block);
+    }
+
+    #[test]
+    fn disabled_family_never_refuses_a_listen() {
+        let pol = NetworkPolicy {
+            ipv6_enabled: false,
+            ..policy(true)
+        };
+        let fs = filters(&FirewallPlan::new(&pol, Some(wg_rules())));
+        let mut listen = pkt(Layer::ListenV6, "[::]:0", PROTO_TCP);
+        listen.local_port = 8080;
+        assert_eq!(decide(&fs, &listen), Action::Permit, "dual-stack servers bind [::]; Linux only drops packets");
     }
 
     #[test]
