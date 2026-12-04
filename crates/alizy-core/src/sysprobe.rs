@@ -1,4 +1,4 @@
-//! Linux system detection and package-manager guidance.
+//! System detection and installation guidance (Linux; Windows via [`WinFacts`]).
 //!
 //! One shared Linux implementation: behaviour is decided by *detected
 //! capabilities* (kernel module, executables, active services, resolv.conf
@@ -168,6 +168,8 @@ pub enum DnsBackend {
     /// Plain /etc/resolv.conf (possibly written by NetworkManager); Alizy backs it
     /// up, writes its own and re-asserts it while connected.
     ResolvConfFile,
+    /// Windows: per-interface DNS via `SetInterfaceDnsSettings`.
+    Windows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +220,131 @@ pub struct SystemReport {
     /// Missing or too-old optional SSH-tunnel dependencies. Never blocks WireGuard.
     #[serde(default)]
     pub ssh_missing: Vec<Dependency>,
+    /// Windows facts; when set, findings come from [`analyse_windows`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<WinFacts>,
+}
+
+/// Facts about a Windows host that decide whether Alizy can work there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WinFacts {
+    /// `CurrentBuildNumber` (19041 = Windows 10 2004).
+    pub build: u32,
+    /// Base Filtering Engine service (WFP) is running.
+    pub bfe_running: bool,
+    pub has_wireguard_dll: bool,
+    pub has_wintun_dll: bool,
+    pub has_tun2socks: bool,
+    /// `%SystemRoot%\System32\OpenSSH\ssh.exe` exists.
+    pub has_openssh: bool,
+    /// Current account is in `Alizy Users` (`None` when not checked, e.g. in the service).
+    pub in_alizy_users: Option<bool>,
+}
+
+/// Oldest supported Windows build (`SetInterfaceDnsSettings`).
+pub const MIN_WINDOWS_BUILD: u32 = 19041;
+
+fn finding(severity: Severity, message: &str, fix: Option<&str>) -> Finding {
+    Finding {
+        severity,
+        message: message.to_string(),
+        fix: fix.map(String::from),
+    }
+}
+
+/// Findings for a Windows host (pure).
+pub fn analyse_windows(w: &WinFacts) -> Vec<Finding> {
+    let mut f = Vec::new();
+    let reinstall = Some("Reinstall Alizy.");
+    if w.build < MIN_WINDOWS_BUILD {
+        f.push(finding(
+            Severity::Blocker,
+            &format!(
+                "Windows build {} is too old. Alizy needs Windows 10 version 2004 (build {MIN_WINDOWS_BUILD}) or newer.",
+                w.build
+            ),
+            Some("Update Windows (Settings → Windows Update)."),
+        ));
+    }
+    if !w.bfe_running {
+        f.push(finding(
+            Severity::Blocker,
+            "The Base Filtering Engine service is not running. Alizy's kill switch and DNS protection need it.",
+            Some("Start the \"Base Filtering Engine\" service in Services (services.msc) and set it to Automatic."),
+        ));
+    }
+    if !w.has_wireguard_dll {
+        f.push(finding(
+            Severity::Blocker,
+            "wireguard.dll is missing from the Alizy folder; WireGuard tunnels cannot start.",
+            reinstall,
+        ));
+    }
+    if !w.has_wintun_dll || !w.has_tun2socks {
+        f.push(finding(
+            Severity::Warning,
+            "wintun.dll or tun2socks.exe is missing from the Alizy folder; SSH tunnels are unavailable (WireGuard is unaffected).",
+            reinstall,
+        ));
+    }
+    if !w.has_openssh {
+        f.push(finding(
+            Severity::Warning,
+            "The Windows OpenSSH client is not installed; SSH tunnels are unavailable (WireGuard is unaffected).",
+            Some("Settings → Apps → Optional features → OpenSSH Client"),
+        ));
+    }
+    if w.in_alizy_users == Some(false) {
+        f.push(finding(
+            Severity::Blocker,
+            "Your account is not in the Alizy Users group, so the Alizy service refuses it.",
+            Some("Run the Alizy installer again from this account, or ask an administrator to run `alizyd --add-user <account>`."),
+        ));
+    }
+    f
+}
+
+/// A [`SystemReport`] for a Windows host.
+pub fn windows_report(w: WinFacts) -> SystemReport {
+    let mut ssh_missing = Vec::new();
+    if !w.has_openssh {
+        ssh_missing.push(Dependency::OpenSsh);
+    }
+    if !w.has_wintun_dll || !w.has_tun2socks {
+        ssh_missing.push(Dependency::Tun2Socks);
+    }
+    let mut r = SystemReport {
+        os: OsRelease {
+            id: "windows".into(),
+            id_like: Vec::new(),
+            name: "Windows".into(),
+            version_id: w.build.to_string(),
+            pretty_name: format!("Windows (build {})", w.build),
+        },
+        kernel: w.build.to_string(),
+        package_manager: PackageManager::Unknown,
+        kernel_wireguard: if w.has_wireguard_dll {
+            KernelWireguard::Loaded
+        } else {
+            KernelWireguard::Missing
+        },
+        executables: BTreeMap::new(),
+        systemd: false,
+        firewalld_active: false,
+        ufw_active: false,
+        iptables: IptablesFlavor::Absent,
+        network_manager_active: false,
+        resolved_active: false,
+        resolv_conf_target: None,
+        dns_backend: DnsBackend::Windows,
+        desktop: None,
+        findings: Vec::new(),
+        ssh_ready: ssh_missing.is_empty(),
+        ssh_missing,
+        windows: Some(w),
+    };
+    r.findings = analyse(&r);
+    r
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,7 +527,86 @@ fn ufw_enabled() -> bool {
         .unwrap_or(false)
 }
 
+/// Run all detection (Windows).
+#[cfg(windows)]
+pub fn probe() -> SystemReport {
+    windows_report(win::facts())
+}
+
+#[cfg(windows)]
+mod win {
+    use super::WinFacts;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
+        SERVICE_RUNNING, SERVICE_STATUS,
+    };
+
+    fn build() -> u32 {
+        let mut buf = [0u16; 32];
+        let mut len = (buf.len() * 2) as u32;
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+                w!("CurrentBuildNumber"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut len),
+            )
+        };
+        if rc.is_err() {
+            return 0;
+        }
+        String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)])
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    }
+
+    fn service_running(name: PCWSTR) -> bool {
+        unsafe {
+            let Ok(scm) = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) else {
+                return false;
+            };
+            let running = match OpenServiceW(scm, name, SERVICE_QUERY_STATUS) {
+                Ok(svc) => {
+                    let mut st = SERVICE_STATUS::default();
+                    let ok = QueryServiceStatus(svc, &mut st).is_ok() && st.dwCurrentState == SERVICE_RUNNING;
+                    let _ = CloseServiceHandle(svc);
+                    ok
+                }
+                Err(_) => false,
+            };
+            let _ = CloseServiceHandle(scm);
+            running
+        }
+    }
+
+    pub fn facts() -> WinFacts {
+        let dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_default();
+        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        WinFacts {
+            build: build(),
+            bfe_running: service_running(w!("BFE")),
+            has_wireguard_dll: dir.join("wireguard.dll").is_file(),
+            has_wintun_dll: dir.join("wintun.dll").is_file(),
+            has_tun2socks: dir.join("tun2socks.exe").is_file(),
+            has_openssh: std::path::Path::new(&system_root)
+                .join(r"System32\OpenSSH\ssh.exe")
+                .is_file(),
+            in_alizy_users: None,
+        }
+    }
+}
+
 /// Run all detection. Safe to call unprivileged (no root-only operations).
+#[cfg(not(windows))]
 pub fn probe() -> SystemReport {
     let os = std::fs::read_to_string("/etc/os-release")
         .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
@@ -449,6 +655,7 @@ pub fn probe() -> SystemReport {
         findings: Vec::new(),
         ssh_ready: ssh_missing.is_empty(),
         ssh_missing,
+        windows: None,
     };
     report.findings = analyse(&report);
     report
@@ -466,6 +673,9 @@ impl SystemReport {
 
 /// Turn raw facts into actionable findings with exact missing requirements.
 pub fn analyse(r: &SystemReport) -> Vec<Finding> {
+    if let Some(w) = &r.windows {
+        return analyse_windows(w);
+    }
     let mut f = Vec::new();
     let pm = r.package_manager;
     let missing: Vec<Dependency> = REQUIRED_EXES
@@ -558,6 +768,82 @@ pub fn analyse(r: &SystemReport) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn win_ok() -> WinFacts {
+        WinFacts {
+            build: 22631,
+            bfe_running: true,
+            has_wireguard_dll: true,
+            has_wintun_dll: true,
+            has_tun2socks: true,
+            has_openssh: true,
+            in_alizy_users: Some(true),
+        }
+    }
+
+    #[test]
+    fn old_build_is_blocker() {
+        let f = analyse_windows(&WinFacts {
+            build: 18363,
+            ..win_ok()
+        });
+        assert!(f
+            .iter()
+            .any(|x| x.severity == Severity::Blocker && x.message.contains("2004")));
+    }
+
+    #[test]
+    fn missing_openssh_is_ssh_only_warning() {
+        let f = analyse_windows(&WinFacts {
+            has_openssh: false,
+            ..win_ok()
+        });
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Warning);
+        assert_eq!(
+            f[0].fix.as_deref(),
+            Some("Settings → Apps → Optional features → OpenSSH Client")
+        );
+    }
+
+    #[test]
+    fn bfe_stopped_is_blocker() {
+        let f = analyse_windows(&WinFacts {
+            bfe_running: false,
+            ..win_ok()
+        });
+        assert!(f
+            .iter()
+            .any(|x| x.severity == Severity::Blocker && x.message.contains("Base Filtering Engine")));
+    }
+
+    #[test]
+    fn missing_wireguard_dll_is_blocker() {
+        let f = analyse_windows(&WinFacts {
+            has_wireguard_dll: false,
+            ..win_ok()
+        });
+        assert!(f
+            .iter()
+            .any(|x| x.severity == Severity::Blocker && x.message.contains("wireguard.dll")));
+    }
+
+    #[test]
+    fn all_present_no_findings() {
+        assert!(analyse_windows(&win_ok()).is_empty());
+    }
+
+    #[test]
+    fn windows_report_uses_windows_analysis() {
+        let mut r = windows_report(WinFacts {
+            bfe_running: false,
+            ..win_ok()
+        });
+        assert_eq!(r.dns_backend, DnsBackend::Windows);
+        assert!(r.findings.iter().any(|x| x.message.contains("Base Filtering Engine")));
+        r.set_ssh_missing(vec![Dependency::OpenSsh]);
+        assert!(!r.ssh_ready);
+    }
 
     fn os(id: &str, like: &str) -> OsRelease {
         OsRelease {
@@ -679,6 +965,7 @@ mod tests {
             findings: vec![],
             ssh_ready: false,
             ssh_missing: vec![],
+            windows: None,
         };
         let f = analyse(&r);
         let blocker = f.iter().find(|x| x.severity == Severity::Blocker).unwrap();
@@ -711,6 +998,7 @@ mod tests {
             findings: vec![],
             ssh_ready: ssh_missing.is_empty(),
             ssh_missing,
+            windows: None,
         }
     }
 

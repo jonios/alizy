@@ -67,6 +67,7 @@ impl Dns {
                 Ok(())
             }
             DnsBackend::ResolvConfFile => self.write_resolv_conf(plan),
+            DnsBackend::Windows => Err("Windows DNS backend on Linux".into()),
         }
     }
 
@@ -108,7 +109,7 @@ impl Dns {
             DnsBackend::Resolvconf => {
                 let _ = run(&argv(&["resolvconf", "-d", iface, "-f"]), None).await;
             }
-            DnsBackend::ResolvConfFile => {}
+            DnsBackend::ResolvConfFile | DnsBackend::Windows => {}
         }
         // Always restore a pending backup, whatever the current backend
         // (covers a crash followed by a backend change).
