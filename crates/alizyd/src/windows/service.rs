@@ -164,7 +164,12 @@ async fn run(stop: impl std::future::Future<Output = ()>, ready: impl FnOnce()) 
 define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(_args: Vec<OsString>) {
+    // Secure the state folder before writing the log into it.
+    let prepared = prepare_dirs();
     init_logging(true);
+    if let Err(e) = prepared {
+        tracing::error!("preparing {}: {e:#}", state_dir().display());
+    }
     if let Err(e) = service_body() {
         tracing::error!("alizyd service failed: {e:#}");
     }
@@ -321,6 +326,10 @@ fn uninstall() -> anyhow::Result<()> {
 
 fn remove_everything() -> anyhow::Result<()> {
     let mut errors = Vec::new();
+    // routes.json is trusted only inside a folder the system controls.
+    if let Err(e) = prepare_dirs() {
+        errors.push(format!("state folder: {e:#}"));
+    }
     if let Err(e) = wfp::remove_all() {
         errors.push(format!("WFP: {e}"));
     }

@@ -73,14 +73,78 @@ fn child_env(runtime: &Path, extra: &[(String, String)]) -> Vec<(String, String)
     env
 }
 
-/// Create `dir` and give it exactly the DACL in `sddl` (protected: no
-/// inherited entries). Run at service start.
+/// Owner SID of `path` as a string (`None` if it cannot be read).
+fn owner_sid(path: &Path) -> Option<String> {
+    use windows::core::{HSTRING, PWSTR};
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let rc = unsafe {
+        GetNamedSecurityInfoW(
+            &HSTRING::from(path.as_os_str()),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            &mut sd,
+        )
+    };
+    if rc.0 != 0 {
+        return None;
+    }
+    let mut s = PWSTR::null();
+    let out = unsafe { ConvertSidToStringSidW(owner, &mut s) }
+        .ok()
+        .and_then(|()| unsafe { s.to_string() }.ok());
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(s.0.cast())));
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+    }
+    out
+}
+
+fn trusted_owner(sid: Option<&str>) -> bool {
+    matches!(sid, Some("S-1-5-18") | Some("S-1-5-32-544"))
+}
+
+/// Make `dir` a folder only the service controls, with exactly the DACL in
+/// `sddl` (protected: no inherited entries). Standard users may create
+/// folders in ProgramData, so an existing `dir` is trusted only if it is a
+/// real folder (not a junction or other reparse point) owned by LocalSystem
+/// or Administrators; otherwise it and its contents (possibly planted state)
+/// are removed and the folder is created afresh. Run at service start and
+/// before any state in it is read.
 pub fn secure_dir(dir: &Path, sddl: &str) -> io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
     use windows::core::HSTRING;
-    use windows::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
-    std::fs::create_dir_all(dir)?;
+    use windows::Win32::Storage::FileSystem::CreateDirectoryW;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    if let Ok(md) = std::fs::symlink_metadata(dir) {
+        let reparse = md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        if reparse || !md.is_dir() {
+            tracing::warn!("{} is not a plain folder; replacing it", dir.display());
+            // Removes the link itself, never its target.
+            std::fs::remove_dir(dir).or_else(|_| std::fs::remove_file(dir))?;
+        } else if !trusted_owner(owner_sid(dir).as_deref()) {
+            tracing::warn!("{} is not owned by the system; discarding its contents", dir.display());
+            std::fs::remove_dir_all(dir)?;
+        }
+    }
     let mut attrs = Attrs::from_sddl(sddl)?;
     let sa = attrs.as_raw() as *const windows::Win32::Security::SECURITY_ATTRIBUTES;
+    if !dir.exists() {
+        if let Some(parent) = dir.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        unsafe { CreateDirectoryW(&HSTRING::from(dir.as_os_str()), Some(sa)) }
+            .map_err(|e| io::Error::other(e.message()))?;
+    }
+    // Re-assert the DACL (an administrator may have changed it).
+    use windows::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
     let sd = unsafe { (*sa).lpSecurityDescriptor };
     let ok = unsafe {
         SetFileSecurityW(

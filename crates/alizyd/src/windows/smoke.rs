@@ -251,3 +251,33 @@ fn kill_switch_off_removes_boot_time_filters_too() {
     assert_eq!(wfp::owned_count().unwrap(), 0);
     assert!(can_connect());
 }
+
+#[test]
+fn secure_dir_replaces_a_junction_without_touching_its_target() {
+    if !enabled() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("alizy-junction-{}", std::process::id()));
+    let target = root.join("target");
+    let link = root.join("state");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("keep.txt"), b"x").unwrap();
+    let ok = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "mklink /J");
+    super::ssh::secure_dir(&link, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)").unwrap();
+    let md = std::fs::symlink_metadata(&link).unwrap();
+    use std::os::windows::fs::MetadataExt;
+    assert_eq!(
+        md.file_attributes() & 0x400,
+        0,
+        "the junction was replaced by a real folder"
+    );
+    assert!(target.join("keep.txt").exists(), "the junction's target is untouched");
+    let _ = std::fs::remove_dir_all(&root);
+}
