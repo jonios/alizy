@@ -157,3 +157,44 @@ fn wireguardnt_adapter_lifecycle() {
         assert!(iface::luid_by_alias("AlizySmoke").is_none());
     });
 }
+
+#[test]
+fn restricted_child_cannot_write_system_folders() {
+    use super::token::{output, Spawn};
+    if !enabled() {
+        return;
+    }
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let target = std::path::Path::new(&root).join("alizy-restricted-probe.txt");
+    let _ = std::fs::remove_file(&target);
+    let cmd = std::path::Path::new(&root).join(r"System32\cmd.exe");
+    let args = vec!["/c".to_string(), format!("echo x> \"{}\"", target.display())];
+    let env = vec![("SystemRoot".to_string(), root.clone())];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cwd = std::env::temp_dir();
+    let run = |restricted| {
+        rt.block_on(output(
+            &Spawn {
+                exe: &cmd,
+                args: &args,
+                env: &env,
+                cwd: &cwd,
+                restricted,
+            },
+            Duration::from_secs(10),
+        ))
+        .unwrap()
+    };
+    run(true);
+    assert!(
+        !target.exists(),
+        "a restricted child must not write to the Windows folder"
+    );
+    // The same command with the runner's own (administrator) token can.
+    run(false);
+    assert!(target.exists(), "control: the unrestricted child writes the file");
+    let _ = std::fs::remove_file(&target);
+}

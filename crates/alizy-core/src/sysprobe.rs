@@ -235,7 +235,7 @@ pub struct WinFacts {
     pub has_wireguard_dll: bool,
     pub has_wintun_dll: bool,
     pub has_tun2socks: bool,
-    /// `%SystemRoot%\System32\OpenSSH\ssh.exe` exists.
+    /// The bundled OpenSSH (`openssh\ssh.exe` in the Alizy folder) exists.
     pub has_openssh: bool,
     /// Current account is in `Alizy Users` (`None` when not checked, e.g. in the service).
     pub in_alizy_users: Option<bool>,
@@ -290,8 +290,8 @@ pub fn analyse_windows(w: &WinFacts) -> Vec<Finding> {
     if !w.has_openssh {
         f.push(finding(
             Severity::Warning,
-            "The Windows OpenSSH client is not installed; SSH tunnels are unavailable (WireGuard is unaffected).",
-            Some("Settings → Apps → Optional features → OpenSSH Client"),
+            "The bundled OpenSSH client (openssh\\ssh.exe) is missing from the Alizy folder; SSH tunnels are unavailable (WireGuard is unaffected).",
+            reinstall,
         ));
     }
     if w.in_alizy_users == Some(false) {
@@ -594,16 +594,13 @@ mod win {
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_default();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         WinFacts {
             build: build(),
             bfe_running: service_running(w!("BFE")),
             has_wireguard_dll: dir.join("wireguard.dll").is_file(),
             has_wintun_dll: dir.join("wintun.dll").is_file(),
             has_tun2socks: dir.join("tun2socks.exe").is_file(),
-            has_openssh: std::path::Path::new(&system_root)
-                .join(r"System32\OpenSSH\ssh.exe")
-                .is_file(),
+            has_openssh: dir.join(r"openssh\ssh.exe").is_file(),
             in_alizy_users: None,
         }
     }
@@ -804,10 +801,7 @@ mod tests {
         });
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Warning);
-        assert_eq!(
-            f[0].fix.as_deref(),
-            Some("Settings → Apps → Optional features → OpenSSH Client")
-        );
+        assert_eq!(f[0].fix.as_deref(), Some("Reinstall Alizy."));
     }
 
     #[test]

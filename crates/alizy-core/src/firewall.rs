@@ -154,6 +154,11 @@ pub struct TunnelRules {
     /// port (tun2socks and the service), the counterpart of `ssh_uid`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh_app_ids: Vec<String>,
+    /// Windows: lower-cased paths of the OpenSSH executables (ssh, ssh-keyscan)
+    /// that may reach the SSH server outside the tunnel; ssh alone may listen
+    /// on the SOCKS port. Empty = the system OpenSSH (`wfp::OPENSSH_EXE`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_client_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -916,6 +921,7 @@ mod tests {
             socks_port: Some(1080),
             block_udp: true,
             ssh_app_ids: vec![],
+            ssh_client_ids: vec![],
         })
     }
 

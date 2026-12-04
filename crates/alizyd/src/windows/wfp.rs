@@ -27,8 +27,11 @@ pub const SUBLAYER: GUID = GUID::from_u128(0x6b1e6f4a_3c1d_4f0b_9a8e_2a7c1d5e0a0
 const RPC_C_AUTHN_WINNT: u32 = 10;
 const FWP_E_ALREADY_EXISTS: u32 = 0x8032_0009;
 const FWP_E_NOT_FOUND: [u32; 3] = [0x8032_0003, 0x8032_0005, 0x8032_0007];
-/// Owner and DACL granting LocalSystem: the ALE_USER_ID "is SYSTEM" check.
-const SYSTEM_SDDL: &str = "O:SYG:SYD:(A;;CC;;;SY)";
+/// The ALE_USER_ID "is LocalSystem" check. RESTRICTED (RC) is granted too so
+/// the service's restricted-token children (ssh) still match: a restricted
+/// token passes only if both its normal SIDs (SY) and its restricting SIDs
+/// (RC) are granted; other users' tokens hold neither SY nor pass the check.
+const SYSTEM_SDDL: &str = "O:SYG:SYD:(A;;CC;;;SY)(A;;CC;;;RC)";
 
 /// The tunnel interface as WFP conditions need it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

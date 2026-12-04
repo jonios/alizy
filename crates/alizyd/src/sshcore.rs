@@ -39,6 +39,65 @@ pub fn ssh_uid(_: SshUser) -> Option<u32> {
     None
 }
 
+/// Folder of the bundled Win32-OpenSSH under the install directory.
+pub const BUNDLED_OPENSSH_DIR: &str = "openssh";
+
+/// The bundled OpenSSH executable `name` (`ssh.exe`, `ssh-keyscan.exe`) next
+/// to the running alizyd.exe.
+pub fn bundled_openssh(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join(BUNDLED_OPENSSH_DIR).join(name))
+}
+
+/// WFP app IDs (lower-cased) of the OpenSSH executables that may reach the
+/// SSH server: ssh first, then ssh-keyscan. Empty on Linux.
+pub fn ssh_client_ids() -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    ["ssh.exe", "ssh-keyscan.exe"]
+        .iter()
+        .filter_map(|n| bundled_openssh(n))
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+/// A Windows command line from argv, quoted the way the Microsoft C runtime
+/// (`CommandLineToArgvW`) splits it again.
+pub fn windows_cmdline(argv: &[String]) -> String {
+    let mut out = String::new();
+    for (i, a) in argv.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if !a.is_empty() && !a.contains([' ', '\t', '\n', '\x0b', '"']) {
+            out.push_str(a);
+            continue;
+        }
+        out.push('"');
+        let mut backslashes = 0usize;
+        for c in a.chars() {
+            match c {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                c => {
+                    out.extend(std::iter::repeat_n('\\', backslashes));
+                    out.push(c);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes * 2));
+        out.push('"');
+    }
+    out
+}
+
 /// Executables allowed to use ssh's SOCKS port (WFP app IDs, lower-cased):
 /// tun2socks and the service itself. Empty on Linux (uid-based rules).
 pub fn ssh_app_ids() -> Vec<String> {
@@ -248,4 +307,35 @@ pub fn parse_keyscan(out: &str) -> Option<HostKey> {
 pub fn pick_loopback_port() -> io::Result<u16> {
     let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     Ok(l.local_addr()?.port())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn windows_cmdline_quotes_like_the_crt() {
+        assert_eq!(windows_cmdline(&v(&["ssh.exe", "-N"])), "ssh.exe -N");
+        assert_eq!(
+            windows_cmdline(&v(&[
+                r"C:\Program Files\Alizy\ssh.exe",
+                "-o",
+                r"UserKnownHostsFile=C:\x y\kh"
+            ])),
+            r#""C:\Program Files\Alizy\ssh.exe" -o "UserKnownHostsFile=C:\x y\kh""#
+        );
+        assert_eq!(windows_cmdline(&v(&[""])), r#""""#);
+        assert_eq!(windows_cmdline(&v(&[r#"a"b"#])), r#""a\"b""#);
+        // Trailing backslashes before the closing quote are doubled.
+        assert_eq!(
+            windows_cmdline(&v(&[r"C:\dir with space\"])),
+            r#""C:\dir with space\\""#
+        );
+        // Backslashes not followed by a quote stay single.
+        assert_eq!(windows_cmdline(&v(&[r"C:\a\b"])), r"C:\a\b");
+    }
 }

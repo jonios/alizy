@@ -6,7 +6,7 @@ use crate::cancel::CancelToken;
 use crate::egress::Egress;
 #[cfg(target_os = "linux")]
 use crate::linux::ssh::{self as sshb, SshTunnel};
-use crate::sshcore::{pick_loopback_port, ssh_app_ids, ssh_uid, SshError, SshUp, SshUser};
+use crate::sshcore::{pick_loopback_port, ssh_app_ids, ssh_client_ids, ssh_uid, SshError, SshUp, SshUser};
 use alizy_core::firewall::TunnelRules;
 use alizy_core::ipc::{ErrorCode, EventCategory as Cat, EventLevel as Lvl, TunnelStats};
 use alizy_core::protocol::{ProtocolKind, TunnelConfig};
@@ -151,6 +151,7 @@ impl<O: SshOps> TunnelDriver for SshDriver<O> {
             tcp_endpoints: endpoints.to_vec(),
             ssh_uid: self.env.user.and_then(ssh_uid),
             ssh_app_ids: ssh_app_ids(),
+            ssh_client_ids: ssh_client_ids(),
             socks_port: session.local_port,
             block_udp: true,
             ..Default::default()
@@ -318,6 +319,7 @@ mod tests {
                 socks_port: Some(40000),
                 block_udp: true,
                 ssh_app_ids: vec![],
+                ssh_client_ids: vec![],
             }
         );
         let text = FirewallPlan::new(

@@ -15,8 +15,18 @@ use crate::firewall::{lan_nets, FirewallPlan, TunnelRules};
 use ipnet::IpNet;
 use std::net::{IpAddr, SocketAddr};
 
-/// `ssh.exe` of the Windows OpenSSH client (lower-cased, as WFP app IDs compare).
+/// `ssh.exe` of the Windows OpenSSH client (lower-cased, as WFP app IDs
+/// compare); used when [`TunnelRules::ssh_client_ids`] is empty.
 pub const OPENSSH_EXE: &str = r"c:\windows\system32\openssh\ssh.exe";
+
+/// The OpenSSH executables allowed to reach the server; the first is ssh.
+fn ssh_clients(t: &TunnelRules) -> Vec<String> {
+    if t.ssh_client_ids.is_empty() {
+        vec![OPENSSH_EXE.to_string()]
+    } else {
+        t.ssh_client_ids.iter().map(|s| s.to_ascii_lowercase()).collect()
+    }
+}
 
 pub const PROTO_ICMP: u8 = 1;
 pub const PROTO_TCP: u8 = 6;
@@ -239,13 +249,14 @@ fn socks_rules(t: Option<&TunnelRules>, out: &mut Vec<Filter>) {
             vec![Cond::Loopback, Cond::Proto(PROTO_TCP), Cond::RemotePort(port)],
         ));
     }
+    let ssh = ssh_clients(t).remove(0);
     for l in [Layer::ListenV4, Layer::ListenV6] {
         out.push(f(
             "socks-listener",
             l,
             Action::Permit,
             W_SOCKS_PERMIT,
-            vec![Cond::LocalPort(port), Cond::AppId(OPENSSH_EXE.into())],
+            vec![Cond::LocalPort(port), Cond::AppId(ssh.clone())],
         ));
         out.push(f(
             "socks-listener",
@@ -287,19 +298,21 @@ fn endpoint_rules(t: &TunnelRules, out: &mut Vec<Filter>) {
         ));
     }
     for ep in &t.tcp_endpoints {
-        out.push(f(
-            "ssh-server",
-            connect_layer(ep),
-            Action::Permit,
-            W_ENDPOINT,
-            vec![
-                Cond::Proto(PROTO_TCP),
-                Cond::RemoteNet(host(ep.ip())),
-                Cond::RemotePort(ep.port()),
-                Cond::AppId(OPENSSH_EXE.into()),
-                Cond::UserSystem,
-            ],
-        ));
+        for app in ssh_clients(t) {
+            out.push(f(
+                "ssh-server",
+                connect_layer(ep),
+                Action::Permit,
+                W_ENDPOINT,
+                vec![
+                    Cond::Proto(PROTO_TCP),
+                    Cond::RemoteNet(host(ep.ip())),
+                    Cond::RemotePort(ep.port()),
+                    Cond::AppId(app),
+                    Cond::UserSystem,
+                ],
+            ));
+        }
     }
 }
 
@@ -603,6 +616,33 @@ mod tests {
         assert_eq!(decide(&fs, &p), Action::Permit);
         p.app = Some(r"c:\tools\curl.exe".into());
         assert_eq!(decide(&fs, &p), Action::Block);
+    }
+
+    #[test]
+    fn bundled_ssh_and_keyscan_reach_the_server() {
+        const SSH: &str = r"c:\program files\alizy\openssh\ssh.exe";
+        const KEYSCAN: &str = r"c:\program files\alizy\openssh\ssh-keyscan.exe";
+        let mut t = ssh_rules();
+        t.ssh_client_ids = vec![SSH.into(), KEYSCAN.into()];
+        let fs = filters(&plan(true, t));
+        let mut p = pkt(Layer::ConnectV4, "198.51.100.9:22", PROTO_TCP);
+        p.system = true;
+        for app in [SSH, KEYSCAN] {
+            p.app = Some(app.into());
+            assert_eq!(decide(&fs, &p), Action::Permit, "{app}");
+        }
+        p.app = Some(OPENSSH_EXE.into());
+        assert_eq!(decide(&fs, &p), Action::Block, "the system ssh is not the bundled one");
+        let mut listen = pkt(Layer::ListenV4, "0.0.0.0:0", PROTO_TCP);
+        listen.local_port = 41000;
+        listen.app = Some(SSH.into());
+        assert_eq!(decide(&fs, &listen), Action::Permit);
+        listen.app = Some(KEYSCAN.into());
+        assert_eq!(
+            decide(&fs, &listen),
+            Action::Block,
+            "only ssh listens on the SOCKS port"
+        );
     }
 
     #[test]

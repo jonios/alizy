@@ -106,6 +106,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "windows",
  "windows-service",
  "zeroize",
