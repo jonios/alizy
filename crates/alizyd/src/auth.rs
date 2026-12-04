@@ -5,20 +5,30 @@
 //!   authorised per process by polkit (`io.alizy.daemon.control`) using the
 //!   peer's pid + process start time (no pid-reuse race).
 //! * `SameUid` (tests/containers): only peers with the daemon's own uid.
+//! * Windows: the pipe's DACL admits only SYSTEM, Administrators and the
+//!   `Alizy Users` group; the pipe server checks the client token's
+//!   membership again per connection and every command is allowed for
+//!   members (a service cannot raise a UAC prompt).
 
+#[cfg(unix)]
 use crate::exec::{argv, run};
 use alizy_core::ipc::Command;
+#[cfg(unix)]
 use nix::unistd::{getgrouplist, Gid, Uid, User};
+#[cfg(unix)]
 use std::ffi::CString;
 
+#[cfg(unix)]
 pub const POLKIT_ACTION: &str = "io.alizy.daemon.control";
 
+#[cfg(unix)]
 #[derive(Debug, Clone)]
 pub enum AuthMode {
     Polkit { group: Gid },
     SameUid,
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy)]
 pub struct Peer {
     pub uid: u32,
@@ -29,7 +39,13 @@ pub struct Peer {
     pub start_time: Option<u64>,
 }
 
+#[cfg(unix)]
 impl Peer {
+    /// Per-user connection-limit key.
+    pub fn slot_key(&self) -> String {
+        self.uid.to_string()
+    }
+
     pub fn from_cred(uid: u32, gid: u32, pid: Option<i32>) -> Self {
         Self {
             uid,
@@ -55,10 +71,12 @@ pub fn is_privileged(c: &Command) -> bool {
     )
 }
 
+#[cfg(unix)]
 pub struct Authorizer {
     mode: AuthMode,
 }
 
+#[cfg(unix)]
 impl Authorizer {
     pub fn new(mode: AuthMode) -> Self {
         Self { mode }
@@ -134,6 +152,7 @@ impl Authorizer {
     }
 }
 
+#[cfg(unix)]
 /// Field 22 of /proc/<pid>/stat (process start time in clock ticks).
 fn process_start_time(pid: i32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -142,10 +161,71 @@ fn process_start_time(pid: i32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse().ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     #[test]
     fn reads_own_start_time() {
         assert!(super::process_start_time(std::process::id() as i32).is_some());
+    }
+}
+
+/// A pipe client, identified by the pipe server from its token.
+#[cfg(windows)]
+#[derive(Debug, Clone)]
+pub struct Peer {
+    /// String SID of the client's user.
+    pub sid: String,
+    pub pid: Option<u32>,
+    /// The client token is in `Alizy Users`.
+    pub member: bool,
+    /// The client token is an elevated Administrator or LocalSystem.
+    pub admin: bool,
+}
+
+#[cfg(windows)]
+impl Peer {
+    pub fn slot_key(&self) -> String {
+        self.sid.clone()
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Default)]
+pub struct Authorizer;
+
+#[cfg(windows)]
+impl Authorizer {
+    pub fn admit(&self, p: &Peer) -> Result<(), String> {
+        if p.member || p.admin {
+            Ok(())
+        } else {
+            Err("the client is not in the Alizy Users group".into())
+        }
+    }
+
+    pub async fn authorize_mutation(&self, p: &Peer) -> Result<(), String> {
+        self.admit(p)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod win_tests {
+    use super::*;
+
+    fn peer(member: bool, admin: bool) -> Peer {
+        Peer {
+            sid: "S-1-5-21-1-2-3-1001".into(),
+            pid: Some(1),
+            member,
+            admin,
+        }
+    }
+
+    #[test]
+    fn only_members_and_admins_are_admitted() {
+        let a = Authorizer;
+        assert!(a.admit(&peer(true, false)).is_ok());
+        assert!(a.admit(&peer(false, true)).is_ok());
+        assert!(a.admit(&peer(false, false)).is_err());
     }
 }

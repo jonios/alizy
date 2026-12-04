@@ -2,36 +2,46 @@
 //!
 //! The GUI never runs as root; it talks to this daemon over a Unix socket.
 
+// The Windows service entry point lands with the adapter; until then the
+// shared modules are built (and type-checked) but not used on Windows.
+#![cfg_attr(windows, allow(dead_code))]
+
 #[cfg(target_os = "linux")]
 mod askpass;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod auth;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod cancel;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod driver;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod egress;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod engine;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod events;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod exec;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod lan_proxy;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod lan_socks;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+mod os;
+#[cfg(any(target_os = "linux", windows))]
 mod persist;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod resolver;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod server;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod socks_dns;
+#[cfg(any(target_os = "linux", windows))]
+mod sshcore;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(not(target_os = "linux"))]
 fn main() {

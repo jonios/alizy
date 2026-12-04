@@ -154,6 +154,39 @@ impl Backend for LinuxAdapter {
         wireguard::exists(iface)
     }
 
+    async fn route_probe(
+        &self,
+        ip: std::net::IpAddr,
+        in_plan: bool,
+        has_direct: bool,
+    ) -> (Option<bool>, Option<String>) {
+        let table = firewall::read_table().await.ok().flatten();
+        let in_kernel = match &table {
+            Some(_) if has_direct => {
+                let set = if ip.is_ipv4() { "direct4" } else { "direct6" };
+                let elem = format!("{{ {ip} }}");
+                Some(
+                    run(&argv(&["nft", "get", "element", "inet", "alizy", set, &elem]), None)
+                        .await
+                        .is_ok(),
+                )
+            }
+            _ => table.is_some().then_some(false),
+        };
+        let ipstr = ip.to_string();
+        let mark = format!("{:#x}", alizy_core::firewall::SPLIT_MARK);
+        let args: Vec<&str> = if in_plan {
+            vec!["ip", "route", "get", &ipstr, "mark", &mark]
+        } else {
+            vec!["ip", "route", "get", &ipstr]
+        };
+        let kernel_route = run(&argv(&args), None)
+            .await
+            .ok()
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
+        (in_kernel, kernel_route)
+    }
+
     async fn set_split_rule(&self, want: bool) -> Vec<String> {
         for c in split_rule_commands(false) {
             let _ = run(&c, None).await;

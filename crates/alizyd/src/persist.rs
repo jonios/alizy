@@ -6,6 +6,7 @@ use alizy_core::firewall::NetworkPolicy;
 use alizy_core::ipc::LanProxyConfig;
 use alizy_core::split::SplitConfig;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -33,6 +34,7 @@ pub struct Persist {
 impl Persist {
     pub fn new(state_dir: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(state_dir)?;
+        #[cfg(unix)]
         std::fs::set_permissions(state_dir, std::fs::Permissions::from_mode(0o700))?;
         Ok(Self {
             path: state_dir.join("state.json"),
@@ -70,6 +72,7 @@ impl Persist {
         let tmp = self.path.with_extension("json.tmp");
         let data = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
     }

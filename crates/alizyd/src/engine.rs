@@ -10,11 +10,11 @@ use crate::egress::{Egress, EgressHandle};
 use crate::events::Events;
 use crate::lan_proxy::LanProxy;
 use crate::lan_socks::{LanSocks, ServeOpts};
-use crate::linux::{firewall, LinuxAdapter};
+use crate::os::Adapter;
 use crate::persist::{Persist, PersistedState};
 use crate::resolver::{now, Resolver};
 use alizy_core::config::{Host, PublicConfig};
-use alizy_core::firewall::{ConnectionMode, FirewallPlan, NetworkPolicy, SPLIT_MARK};
+use alizy_core::firewall::{ConnectionMode, FirewallPlan, NetworkPolicy};
 use alizy_core::ipc::{
     DaemonStatus, ErrorCode, EventCategory as Cat, EventLevel as Lvl, IpcError, KillSwitchStatus, LanProxyConfig,
     LanProxyStatus, LocalProxyStatus, ProxyAuth, RouteTest, RouteTestEntry, SplitStatus, TunnelSpec, TunnelStats,
@@ -30,7 +30,7 @@ use std::sync::Arc;
 use tokio::sync::{watch, Mutex};
 
 /// Everything the engine needs from the OS beyond [`PlatformAdapter`]. The
-/// engine is generic over it (production: [`LinuxAdapter`]) so the connection
+/// engine is generic over it (production: `os::Adapter`) so the connection
 /// state machine can be exercised without root. Protocol-specific operations
 /// live in [`TunnelDriver`]s, not here.
 #[allow(async_fn_in_trait)]
@@ -43,6 +43,15 @@ pub trait Backend: PlatformAdapter {
     fn iface_exists(&self, iface: &str) -> bool;
     /// Install (`want`) or remove the split-tunnel routing rule; returns the errors.
     async fn set_split_rule(&self, want: bool) -> Vec<String>;
+    /// Route-test diagnostics for one address: whether the OS's bypass set
+    /// holds it (`None` = no rules installed / not applicable) and the route
+    /// the OS would pick for it. `in_plan` = the plan sends it direct.
+    async fn route_probe(
+        &self,
+        ip: std::net::IpAddr,
+        in_plan: bool,
+        has_direct: bool,
+    ) -> (Option<bool>, Option<String>);
 }
 
 /// The tunnel that is up (or being brought up).
@@ -80,7 +89,7 @@ struct Inner {
     local: LocalProxyStatus,
 }
 
-pub struct Engine<A = LinuxAdapter> {
+pub struct Engine<A = Adapter> {
     started_at: u64,
     /// Rate limiting / single-flight for read-only commands that do work.
     verify_cache: Mutex<Option<(std::time::Instant, bool, Option<String>)>>,
@@ -1475,7 +1484,6 @@ impl<A: Backend> Engine<A> {
         let tunnel_up = inner.active.is_some();
         let ks = inner.persisted.policy.kill_switch_active();
         drop(inner);
-        let table = firewall::read_table().await.ok().flatten();
         const MAX_TEST_IPS: usize = 16;
         if ips.len() > MAX_TEST_IPS {
             out.error = Some(format!(
@@ -1506,32 +1514,8 @@ impl<A: Backend> Engine<A> {
             } else {
                 "physical network (VPN not connected)".to_string()
             };
-            let in_kernel = match &table {
-                Some(_) if plan.as_ref().map(|p| !p.direct.is_empty()).unwrap_or(false) => {
-                    let set = if ip.is_ipv4() { "direct4" } else { "direct6" };
-                    let elem = format!("{{ {ip} }}");
-                    Some(
-                        crate::exec::run(
-                            &crate::exec::argv(&["nft", "get", "element", "inet", "alizy", set, &elem]),
-                            None,
-                        )
-                        .await
-                        .is_ok(),
-                    )
-                }
-                _ => table.is_some().then_some(false),
-            };
-            let ipstr = ip.to_string();
-            let mark = format!("{SPLIT_MARK:#x}");
-            let args: Vec<&str> = if in_plan {
-                vec!["ip", "route", "get", &ipstr, "mark", &mark]
-            } else {
-                vec!["ip", "route", "get", &ipstr]
-            };
-            let kernel_route = crate::exec::run(&crate::exec::argv(&args), None)
-                .await
-                .ok()
-                .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
+            let has_direct = plan.as_ref().map(|p| !p.direct.is_empty()).unwrap_or(false);
+            let (in_kernel, kernel_route) = self.adapter.route_probe(ip, in_plan, has_direct).await;
             out.entries.push(RouteTestEntry {
                 ip,
                 decision,
@@ -1623,7 +1607,7 @@ mod tests {
     use crate::driver::wireguard::{WgOps, WireGuardDriver};
     use crate::driver::BoxFut;
     use crate::egress::Egress;
-    use crate::linux::ssh::{SshError, SshUp};
+    use crate::sshcore::{SshError, SshUp, SshUser};
     use alizy_core::config::WgConfig;
     use alizy_core::firewall::TunnelRules;
     use alizy_core::protocol::TunnelConfig;
@@ -1636,6 +1620,12 @@ mod tests {
 
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAICJ9AyQ1/Hf8ky/h28JhISjg1GkKGhTejR6j6uTwPF1l";
     const SSH_UID: u32 = 60123;
+    #[cfg(unix)]
+    const TEST_SSH_USER: SshUser = (SSH_UID, SSH_UID);
+    #[cfg(windows)]
+    const TEST_SSH_USER: SshUser = SshUser;
+    /// The uid the firewall plan names for ssh (none on Windows: app IDs).
+    const PLAN_SSH_UID: Option<u32> = if cfg!(unix) { Some(SSH_UID) } else { None };
 
     /// A port nothing is listening on (released before use).
     fn free_port() -> u16 {
@@ -1732,6 +1722,14 @@ mod tests {
         async fn set_split_rule(&self, _want: bool) -> Vec<String> {
             Vec::new()
         }
+        async fn route_probe(
+            &self,
+            _ip: std::net::IpAddr,
+            _in_plan: bool,
+            _has_direct: bool,
+        ) -> (Option<bool>, Option<String>) {
+            (None, None)
+        }
     }
 
     struct FakeWg(Arc<Fake>);
@@ -1763,7 +1761,7 @@ mod tests {
     impl SshOps for FakeSsh {
         type Tunnel = ();
         async fn start(&self, req: SshUp<'_>) -> Result<(), SshError> {
-            assert_eq!(req.user, (SSH_UID, SSH_UID));
+            assert_eq!(req.user, TEST_SSH_USER);
             assert!(req.socks_port != 0);
             if self.0.with(|s| s.slow) {
                 self.0.with(|s| s.log.push("ssh_up".into()));
@@ -1797,12 +1795,12 @@ mod tests {
         }
         async fn keyscan(
             &self,
-            user: (u32, u32),
+            user: SshUser,
             _host: IpAddr,
             _port: u16,
             cancel: &CancelToken,
         ) -> Result<HostKey, String> {
-            assert_eq!(user, (SSH_UID, SSH_UID));
+            assert_eq!(user, TEST_SSH_USER);
             self.0.with(|s| s.log.push("keyscan".into()));
             if self.0.with(|s| s.slow) {
                 cancel.cancelled().await;
@@ -1810,7 +1808,7 @@ mod tests {
             }
             Ok(host_key())
         }
-        async fn missing(&self, _user: (u32, u32)) -> Vec<Dependency> {
+        async fn missing(&self, _user: SshUser) -> Vec<Dependency> {
             self.0.with(|s| s.missing.clone())
         }
     }
@@ -1921,7 +1919,7 @@ mod tests {
         }
     }
 
-    async fn engine_with(user: Option<(u32, u32)>, kill_switch: bool) -> T {
+    async fn engine_with(user: Option<SshUser>, kill_switch: bool) -> T {
         engine_from(kill_switch, |f, dir| {
             vec![
                 Box::new(WireGuardDriver::new(FakeWg(f.clone()))),
@@ -1938,7 +1936,7 @@ mod tests {
     }
 
     async fn engine(kill_switch: bool) -> T {
-        engine_with(Some((SSH_UID, SSH_UID)), kill_switch).await
+        engine_with(Some(TEST_SSH_USER), kill_switch).await
     }
 
     fn wg_spec() -> TunnelSpec {
@@ -2068,7 +2066,7 @@ mod tests {
         let inner = t.engine.inner.lock().await;
         let tun = inner.plan.as_ref().unwrap().tunnel.clone().unwrap();
         assert_eq!(tun.tcp_endpoints, vec!["203.0.113.5:22".parse::<SocketAddr>().unwrap()]);
-        assert_eq!(tun.ssh_uid, Some(SSH_UID));
+        assert_eq!(tun.ssh_uid, PLAN_SSH_UID);
         assert!(tun.block_udp && tun.socks_port.is_some() && tun.endpoints.is_empty());
         drop(inner);
         // WireGuard status keeps `tunnel_kind` absent (IPC JSON unchanged).
@@ -2151,7 +2149,7 @@ mod tests {
             t.fake().with(|s| {
                 let plan_at_scan = &s.applied[log[..scan].iter().filter(|l| *l == "fw").count() - 1];
                 let tun = plan_at_scan.tunnel.as_ref().unwrap();
-                assert_eq!(tun.ssh_uid, Some(SSH_UID));
+                assert_eq!(tun.ssh_uid, PLAN_SSH_UID);
                 assert_eq!(tun.tcp_endpoints.len(), 1);
                 // Afterwards the no-tunnel policy is back.
                 assert!(s.applied.last().unwrap().tunnel.is_none());

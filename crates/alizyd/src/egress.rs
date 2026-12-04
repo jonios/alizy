@@ -149,14 +149,52 @@ pub fn udp_socket(e: &Egress, family_of: &SocketAddr) -> io::Result<UdpSocket> {
     }
     let s = std::net::UdpSocket::bind(bind)?;
     if let Egress::Marked { mark, .. } = e {
-        set_mark(&s, *mark)?;
+        set_mark(&s, *mark, family_of.is_ipv6())?;
     }
     s.set_nonblocking(true)?;
     UdpSocket::from_std(s)
 }
 
-fn set_mark(fd: &impl std::os::fd::AsFd, mark: u32) -> io::Result<()> {
+/// Linux: mark the socket so only the tunnel's routing table carries it.
+#[cfg(unix)]
+fn set_mark(fd: &impl std::os::fd::AsFd, mark: u32, _v6: bool) -> io::Result<()> {
     nix::sys::socket::setsockopt(fd, nix::sys::socket::sockopt::Mark, &mark).map_err(io::Error::from)
+}
+
+/// Interface index of the tunnel on Windows (0 = no tunnel). Set by the
+/// platform adapter when the tunnel's network comes up and cleared on teardown.
+#[cfg(windows)]
+static TUNNEL_INDEX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(windows)]
+pub fn set_tunnel_index(index: Option<u32>) {
+    TUNNEL_INDEX.store(index.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Windows has no socket marks: bind the socket to the tunnel interface
+/// (`IP_UNICAST_IF` / `IPV6_UNICAST_IF`). Without a tunnel the socket is
+/// refused, never sent out directly.
+#[cfg(windows)]
+fn set_mark(sock: &impl std::os::windows::io::AsRawSocket, _mark: u32, v6: bool) -> io::Result<()> {
+    use windows::Win32::Networking::WinSock::{
+        setsockopt, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF, SOCKET,
+    };
+    let index = TUNNEL_INDEX.load(std::sync::atomic::Ordering::SeqCst);
+    if index == 0 {
+        return Err(blocked());
+    }
+    let s = SOCKET(sock.as_raw_socket() as usize);
+    // IPv4 takes the index in network byte order, IPv6 in host order.
+    let (level, opt, value) = if v6 {
+        (IPPROTO_IPV6.0, IPV6_UNICAST_IF, index)
+    } else {
+        (IPPROTO_IP.0, IP_UNICAST_IF, index.to_be())
+    };
+    let rc = unsafe { setsockopt(s, level, opt, Some(&value.to_ne_bytes())) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 async fn tcp(addr: SocketAddr, mark: Option<u32>) -> io::Result<TcpStream> {
@@ -166,7 +204,7 @@ async fn tcp(addr: SocketAddr, mark: Option<u32>) -> io::Result<TcpStream> {
         TcpSocket::new_v6()?
     };
     if let Some(m) = mark {
-        set_mark(&sock, m)?;
+        set_mark(&sock, m, addr.is_ipv6())?;
     }
     sock.connect(addr).await
 }
@@ -209,7 +247,7 @@ async fn dns_udp(server: SocketAddr, mark: u32, name: &str, qtype: u16) -> io::R
         let id = rand_id();
         let q = build_query(id, name, qtype).map_err(|e| io::Error::other(e.to_string()))?;
         let s = std::net::UdpSocket::bind(if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
-        set_mark(&s, mark)?;
+        set_mark(&s, mark, server.is_ipv6())?;
         s.set_nonblocking(true)?;
         let s = UdpSocket::from_std(s)?;
         s.connect(server).await?;

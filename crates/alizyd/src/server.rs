@@ -1,19 +1,24 @@
-//! Unix-socket IPC server: newline-delimited JSON, bounded message size,
+//! IPC server (Unix socket on Linux; the Windows named pipe accepts in
+//! `windows::pipe` and hands each client to [`session`]): newline-delimited JSON, bounded message size,
 //! per-peer authorisation, explicit command dispatch (no generic execution).
 
 use crate::auth::{is_privileged, Authorizer, Peer};
 use crate::engine::Engine;
 use alizy_core::ipc::{Command, ErrorCode, IpcError, Payload, Request, Response, MAX_MESSAGE_BYTES, PROTOCOL_VERSION};
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use zeroize::Zeroizing;
 
+#[cfg(unix)]
 pub fn bind(path: &Path, auth: &Authorizer) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -32,24 +37,24 @@ pub fn bind(path: &Path, auth: &Authorizer) -> std::io::Result<UnixListener> {
 }
 
 /// Connection limits (DoS resistance against local clients).
-const MAX_CLIENTS: usize = 64;
+pub const MAX_CLIENTS: usize = 64;
 const MAX_CLIENTS_PER_UID: usize = 16;
 /// A client must send each request within this time.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-static PER_UID: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
+static PER_UID: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
 
-struct UidSlot(u32);
+struct UidSlot(String);
 impl UidSlot {
-    fn acquire(uid: u32) -> Option<Self> {
+    fn acquire(key: String) -> Option<Self> {
         let mut g = PER_UID.lock().unwrap();
         let m = g.get_or_insert_with(HashMap::new);
-        let n = m.entry(uid).or_insert(0);
+        let n = m.entry(key.clone()).or_insert(0);
         if *n >= MAX_CLIENTS_PER_UID {
             return None;
         }
         *n += 1;
-        Some(UidSlot(uid))
+        Some(UidSlot(key))
     }
 }
 impl Drop for UidSlot {
@@ -62,6 +67,7 @@ impl Drop for UidSlot {
     }
 }
 
+#[cfg(unix)]
 pub async fn serve(listener: UnixListener, engine: Arc<Engine>, auth: Arc<Authorizer>) {
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CLIENTS));
     loop {
@@ -88,18 +94,27 @@ pub async fn serve(listener: UnixListener, engine: Arc<Engine>, auth: Arc<Author
     }
 }
 
+#[cfg(unix)]
 async fn handle(stream: UnixStream, engine: Arc<Engine>, auth: Arc<Authorizer>) -> std::io::Result<()> {
     let cred = stream.peer_cred()?;
     let peer = Peer::from_cred(cred.uid(), cred.gid(), cred.pid());
+    session(stream, peer, engine, auth).await
+}
+
+/// One authenticated client: admission, per-user limit, then the request loop.
+pub async fn session<S>(stream: S, peer: Peer, engine: Arc<Engine>, auth: Arc<Authorizer>) -> std::io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
     if let Err(e) = auth.admit(&peer) {
-        tracing::warn!(uid = peer.uid, "rejected IPC peer: {e}");
+        tracing::warn!(peer = %peer.slot_key(), "rejected IPC peer: {e}");
         return Ok(());
     }
-    let Some(_uid_slot) = UidSlot::acquire(peer.uid) else {
-        tracing::warn!(uid = peer.uid, "too many connections from this user; dropping");
+    let Some(_uid_slot) = UidSlot::acquire(peer.slot_key()) else {
+        tracing::warn!(peer = %peer.slot_key(), "too many connections from this user; dropping");
         return Ok(());
     };
-    let (rd, mut wr) = stream.into_split();
+    let (rd, mut wr) = tokio::io::split(stream);
     let mut reader = BufReader::new(rd);
     loop {
         let mut buf = Zeroizing::new(Vec::with_capacity(1024));
@@ -203,7 +218,7 @@ async fn dispatch(engine: &Engine, cmd: Command) -> Result<Payload, IpcError> {
     })
 }
 
-async fn write(wr: &mut tokio::net::unix::OwnedWriteHalf, resp: &Response) -> std::io::Result<()> {
+async fn write(wr: &mut (impl AsyncWrite + Unpin), resp: &Response) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(resp).map_err(std::io::Error::other)?;
     line.push(b'\n');
     wr.write_all(&line).await

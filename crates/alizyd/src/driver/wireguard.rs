@@ -9,7 +9,7 @@ use alizy_core::protocol::{ProtocolKind, TunnelConfig};
 use std::future::Future;
 use std::net::SocketAddr;
 
-/// OS boundary: `ip link` / `wg` (production: [`LinuxWg`]).
+/// OS boundary: Linux `ip link` / `wg` ([`LinuxWg`]), Windows WireGuardNT (`windows::wireguard::WinWg`).
 pub trait WgOps: Send + Sync + 'static {
     fn create(
         &self,
@@ -21,8 +21,10 @@ pub trait WgOps: Send + Sync + 'static {
     fn stats(&self, iface: &str) -> impl Future<Output = Result<Option<TunnelStats>, String>> + Send;
 }
 
+#[cfg(target_os = "linux")]
 pub struct LinuxWg;
 
+#[cfg(target_os = "linux")]
 impl WgOps for LinuxWg {
     async fn create(&self, iface: &str, cfg: &WgConfig, endpoints: &[Option<SocketAddr>]) -> Result<(), String> {
         crate::linux::wireguard::create(iface, cfg, endpoints).await
@@ -35,7 +37,7 @@ impl WgOps for LinuxWg {
     }
 }
 
-pub struct WireGuardDriver<O = LinuxWg> {
+pub struct WireGuardDriver<O> {
     ops: O,
 }
 

@@ -4,7 +4,9 @@
 use super::{mismatch, BoxFut, Ctx, Session, TunnelDriver, UpError};
 use crate::cancel::CancelToken;
 use crate::egress::Egress;
-use crate::linux::ssh::{self as sshb, SshError, SshTunnel, SshUp};
+#[cfg(target_os = "linux")]
+use crate::linux::ssh::{self as sshb, SshTunnel};
+use crate::sshcore::{pick_loopback_port, ssh_app_ids, ssh_uid, SshError, SshUp, SshUser};
 use alizy_core::firewall::TunnelRules;
 use alizy_core::ipc::{ErrorCode, EventCategory as Cat, EventLevel as Lvl, TunnelStats};
 use alizy_core::protocol::{ProtocolKind, TunnelConfig};
@@ -19,8 +21,8 @@ pub const MISSING_SSH_USER: &str = "alizy-ssh system user missing; SSH tunnels a
 
 /// Where and as whom SSH tunnels run.
 pub struct SshEnv {
-    /// (uid, primary gid) of `alizy-ssh`; `None` disables SSH tunnels.
-    pub user: Option<(u32, u32)>,
+    /// Who runs ssh (Linux: `alizy-ssh`); `None` disables SSH tunnels.
+    pub user: Option<SshUser>,
     /// Runtime directory for known_hosts files and askpass sockets.
     pub runtime: PathBuf,
 }
@@ -35,17 +37,19 @@ pub trait SshOps: Send + Sync + 'static {
     /// Fetch a server's host key as `user` (never root); gives up once `cancel` fires.
     fn keyscan(
         &self,
-        user: (u32, u32),
+        user: SshUser,
         host: IpAddr,
         port: u16,
         cancel: &CancelToken,
     ) -> impl Future<Output = Result<HostKey, String>> + Send;
     /// Missing dependencies; any version probe runs as `user` with a timeout.
-    fn missing(&self, user: (u32, u32)) -> impl Future<Output = Vec<Dependency>> + Send;
+    fn missing(&self, user: SshUser) -> impl Future<Output = Vec<Dependency>> + Send;
 }
 
+#[cfg(target_os = "linux")]
 pub struct LinuxSsh;
 
+#[cfg(target_os = "linux")]
 impl SshOps for LinuxSsh {
     type Tunnel = SshTunnel;
     async fn start(&self, req: SshUp<'_>) -> Result<SshTunnel, SshError> {
@@ -84,7 +88,7 @@ impl From<SshError> for UpError {
     }
 }
 
-pub struct SshDriver<O: SshOps = LinuxSsh> {
+pub struct SshDriver<O: SshOps> {
     ops: O,
     env: SshEnv,
     tunnel: tokio::sync::Mutex<Option<O::Tunnel>>,
@@ -99,7 +103,7 @@ impl<O: SshOps> SshDriver<O> {
         }
     }
 
-    fn user(&self) -> Result<(u32, u32), UpError> {
+    fn user(&self) -> Result<SshUser, UpError> {
         self.env
             .user
             .ok_or_else(|| UpError::new(ErrorCode::MissingDependency, MISSING_SSH_USER))
@@ -135,7 +139,7 @@ impl<O: SshOps> TunnelDriver for SshDriver<O> {
 
     fn prepare(&self) -> Result<Session, UpError> {
         self.user()?;
-        let port = sshb::pick_loopback_port().map_err(|e| format!("no free loopback port for the SSH proxy: {e}"))?;
+        let port = pick_loopback_port().map_err(|e| format!("no free loopback port for the SSH proxy: {e}"))?;
         Ok(Session { local_port: Some(port) })
     }
 
@@ -145,7 +149,8 @@ impl<O: SshOps> TunnelDriver for SshDriver<O> {
         TunnelRules {
             iface: iface.to_string(),
             tcp_endpoints: endpoints.to_vec(),
-            ssh_uid: self.env.user.map(|u| u.0),
+            ssh_uid: self.env.user.and_then(ssh_uid),
+            ssh_app_ids: ssh_app_ids(),
             socks_port: session.local_port,
             block_udp: true,
             ..Default::default()
@@ -260,7 +265,7 @@ impl<O: SshOps> TunnelDriver for SshDriver<O> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use alizy_core::firewall::{FirewallPlan, NetworkPolicy};
