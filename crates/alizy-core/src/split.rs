@@ -397,6 +397,62 @@ pub struct DirectSets {
     pub v6: Vec<(Ipv6Addr, Ipv6Addr)>,
 }
 
+/// The ranges as the smallest list of CIDR prefixes that covers exactly them.
+pub fn ranges_to_cidrs(d: &DirectSets) -> Vec<ipnet::IpNet> {
+    let mut out = Vec::new();
+    for (a, b) in &d.v4 {
+        for (base, len) in split_range(u128::from(u32::from(*a)), u128::from(u32::from(*b)), 32) {
+            let net = ipnet::Ipv4Net::new(Ipv4Addr::from(base as u32), len).expect("prefix length within 32");
+            out.push(ipnet::IpNet::V4(net));
+        }
+    }
+    for (a, b) in &d.v6 {
+        for (base, len) in split_range(u128::from(*a), u128::from(*b), 128) {
+            let net = ipnet::Ipv6Net::new(Ipv6Addr::from(base), len).expect("prefix length within 128");
+            out.push(ipnet::IpNet::V6(net));
+        }
+    }
+    out
+}
+
+/// Greedy range → prefixes over a `bits`-wide address space.
+fn split_range(mut lo: u128, hi: u128, bits: u8) -> Vec<(u128, u8)> {
+    let mut out = Vec::new();
+    if lo > hi {
+        return out;
+    }
+    loop {
+        // Largest block aligned at `lo` that does not pass `hi`.
+        let mut size_log = if lo == 0 {
+            u32::from(bits)
+        } else {
+            lo.trailing_zeros().min(u32::from(bits))
+        };
+        while size_log > 0 {
+            let last = if size_log >= 128 {
+                u128::MAX
+            } else {
+                lo + ((1u128 << size_log) - 1)
+            };
+            if last <= hi && last >= lo {
+                break;
+            }
+            size_log -= 1;
+        }
+        out.push((lo, bits - size_log as u8));
+        let last = if size_log >= 128 {
+            u128::MAX
+        } else {
+            lo + ((1u128 << size_log) - 1)
+        };
+        if last >= hi {
+            break;
+        }
+        lo = last + 1;
+    }
+    out
+}
+
 impl DirectSets {
     pub fn is_empty(&self) -> bool {
         self.v4.is_empty() && self.v6.is_empty()
@@ -631,6 +687,36 @@ pub fn shared_ip_warnings(rules: &[Rule], resolved: &[ResolvedAddr]) -> Vec<Spli
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ranges_to_cidrs_covers_exactly() {
+        use std::net::Ipv6Addr;
+        let d = |v4: Vec<(&str, &str)>| DirectSets {
+            v4: v4
+                .into_iter()
+                .map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))
+                .collect(),
+            v6: vec![],
+        };
+        let s = |v: Vec<ipnet::IpNet>| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            s(ranges_to_cidrs(&d(vec![("10.0.0.0", "10.0.0.255")]))),
+            vec!["10.0.0.0/24"]
+        );
+        assert_eq!(
+            s(ranges_to_cidrs(&d(vec![("10.0.0.1", "10.0.0.6")]))),
+            vec!["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"]
+        );
+        assert_eq!(
+            s(ranges_to_cidrs(&d(vec![("0.0.0.0", "255.255.255.255")]))),
+            vec!["0.0.0.0/0"]
+        );
+        let full6 = DirectSets {
+            v4: vec![],
+            v6: vec![(Ipv6Addr::UNSPECIFIED, Ipv6Addr::from(u128::MAX))],
+        };
+        assert_eq!(s(ranges_to_cidrs(&full6)), vec!["::/0"]);
+    }
+
     use super::*;
 
     fn rule(id: &str, t: &str, action: Action) -> Rule {

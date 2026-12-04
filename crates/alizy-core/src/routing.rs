@@ -26,6 +26,97 @@ pub struct RoutePlan {
     pub sysctls: Vec<String>,
     pub full_tunnel_v4: bool,
     pub full_tunnel_v6: bool,
+    /// Windows: the same plan as structured routes (`None` on other OSes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub win: Option<WinPlan>,
+}
+
+/// Route metric of the tunnel's own routes on Windows (below typical physical metrics).
+pub const TUNNEL_METRIC: u32 = 5;
+/// Proxy mode: the tunnel's default route exists only so sockets bound to the
+/// tunnel (`IP_UNICAST_IF`) have a path; this metric keeps the system off it.
+pub const PROXY_METRIC: u32 = 9999;
+
+/// Where a Windows route points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteVia {
+    /// The tunnel interface (on-link).
+    Tunnel,
+    /// The current best non-tunnel gateway, resolved by the adapter.
+    Physical,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WinRoute {
+    pub prefix: IpNet,
+    pub via: RouteVia,
+    pub metric: u32,
+}
+
+/// Interface addresses, MTU and tunnel routes for the Windows adapter.
+/// Endpoint host routes and split bypass routes (via the physical gateway)
+/// are added by the adapter from the firewall plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct WinPlan {
+    pub addresses: Vec<IpNet>,
+    pub mtu: u16,
+    pub routes: Vec<WinRoute>,
+}
+
+fn tunnel_route(prefix: &str, metric: u32) -> WinRoute {
+    WinRoute {
+        prefix: prefix.parse().expect("static prefix"),
+        via: RouteVia::Tunnel,
+        metric,
+    }
+}
+
+/// The Windows counterpart of [`route_plan`]. Windows has no policy routing:
+/// a full tunnel uses the two half-defaults (more specific than any `/0`),
+/// proxy mode a high-metric default the system never prefers.
+pub fn win_plan(cfg: &PublicConfig, policy: &NetworkPolicy) -> WinPlan {
+    let addresses = cfg.addresses.iter().filter(|a| enabled(a, policy)).copied().collect();
+    let mut routes = Vec::new();
+    if policy.mode == ConnectionMode::Proxy {
+        if policy.ipv4_enabled {
+            routes.push(tunnel_route("0.0.0.0/0", PROXY_METRIC));
+        }
+        if policy.ipv6_enabled {
+            routes.push(tunnel_route("::/0", PROXY_METRIC));
+        }
+    } else {
+        let mut nets: Vec<IpNet> = cfg
+            .peers
+            .iter()
+            .flat_map(|p| p.allowed_ips.iter().copied())
+            .filter(|n| enabled(n, policy))
+            .collect();
+        nets.sort();
+        nets.dedup();
+        for n in nets {
+            match n {
+                IpNet::V4(n) if n.prefix_len() == 0 => {
+                    routes.push(tunnel_route("0.0.0.0/1", TUNNEL_METRIC));
+                    routes.push(tunnel_route("128.0.0.0/1", TUNNEL_METRIC));
+                }
+                IpNet::V6(n) if n.prefix_len() == 0 => {
+                    routes.push(tunnel_route("::/1", TUNNEL_METRIC));
+                    routes.push(tunnel_route("8000::/1", TUNNEL_METRIC));
+                }
+                n => routes.push(WinRoute {
+                    prefix: n.trunc(),
+                    via: RouteVia::Tunnel,
+                    metric: TUNNEL_METRIC,
+                }),
+            }
+        }
+    }
+    WinPlan {
+        addresses,
+        mtu: cfg.mtu.unwrap_or(DEFAULT_MTU),
+        routes,
+    }
 }
 
 fn v(args: &[&str]) -> Vec<String> {
@@ -47,7 +138,10 @@ fn enabled(n: &IpNet, p: &NetworkPolicy) -> bool {
 }
 
 pub fn route_plan(cfg: &PublicConfig, iface: &str, policy: &NetworkPolicy) -> RoutePlan {
-    let mut plan = RoutePlan::default();
+    let mut plan = RoutePlan {
+        win: cfg!(windows).then(|| win_plan(cfg, policy)),
+        ..RoutePlan::default()
+    };
     for a in cfg.addresses.iter().filter(|a| enabled(a, policy)) {
         plan.up
             .push(v(&["ip", fam_flag(a), "address", "add", &a.to_string(), "dev", iface]));
@@ -445,6 +539,72 @@ mod tests {
 
     fn cfg() -> PublicConfig {
         parse(&sample()).unwrap().config.split().0
+    }
+
+    fn tunnel_prefixes(w: &WinPlan) -> Vec<(String, u32)> {
+        w.routes
+            .iter()
+            .filter(|r| r.via == RouteVia::Tunnel)
+            .map(|r| (r.prefix.to_string(), r.metric))
+            .collect()
+    }
+
+    #[test]
+    fn win_full_tunnel_uses_split_defaults() {
+        let w = win_plan(&cfg(), &NetworkPolicy::default());
+        assert_eq!(
+            tunnel_prefixes(&w),
+            vec![
+                ("0.0.0.0/1".to_string(), 5),
+                ("128.0.0.0/1".to_string(), 5),
+                ("::/1".to_string(), 5),
+                ("8000::/1".to_string(), 5)
+            ]
+        );
+        assert_eq!(w.mtu, cfg().mtu.unwrap_or(DEFAULT_MTU));
+        assert_eq!(w.addresses, cfg().addresses);
+    }
+
+    #[test]
+    fn win_partial_tunnel_routes_allowed_ips() {
+        let mut c = cfg();
+        c.peers[0].allowed_ips = vec!["10.8.0.0/24".parse().unwrap()];
+        let w = win_plan(&c, &NetworkPolicy::default());
+        assert_eq!(tunnel_prefixes(&w), vec![("10.8.0.0/24".to_string(), 5)]);
+    }
+
+    #[test]
+    fn win_proxy_mode_high_metric_default() {
+        let pol = NetworkPolicy {
+            mode: ConnectionMode::Proxy,
+            ..NetworkPolicy::default()
+        };
+        let w = win_plan(&cfg(), &pol);
+        assert_eq!(
+            tunnel_prefixes(&w),
+            vec![
+                ("0.0.0.0/0".to_string(), PROXY_METRIC),
+                ("::/0".to_string(), PROXY_METRIC)
+            ]
+        );
+    }
+
+    #[test]
+    fn win_ipv6_disabled_skips_v6() {
+        let pol = NetworkPolicy {
+            ipv6_enabled: false,
+            ..NetworkPolicy::default()
+        };
+        let w = win_plan(&cfg(), &pol);
+        assert!(w.routes.iter().all(|r| matches!(r.prefix, IpNet::V4(_))));
+        assert!(w.addresses.iter().all(|a| matches!(a, IpNet::V4(_))));
+    }
+
+    #[test]
+    fn linux_route_plan_has_no_win() {
+        let p = route_plan(&cfg(), "alizy0", &NetworkPolicy::default());
+        assert_eq!(p.win.is_some(), cfg!(windows));
+        assert!(!serde_json::to_string(&RoutePlan::default()).unwrap().contains("win"));
     }
 
     #[test]
