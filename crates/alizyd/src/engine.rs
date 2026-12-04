@@ -52,6 +52,9 @@ pub trait Backend: PlatformAdapter {
         in_plan: bool,
         has_direct: bool,
     ) -> (Option<bool>, Option<String>);
+    /// The physical network changed (Windows: move endpoint and bypass
+    /// routes to the new uplink). Linux policy routing needs nothing.
+    async fn network_changed(&self) {}
 }
 
 /// The tunnel that is up (or being brought up).
@@ -1385,6 +1388,7 @@ impl<A: Backend> Engine<A> {
 
     pub async fn on_network_change(&self, what: String) {
         self.adapter.refresh_dns_backend().await;
+        self.adapter.network_changed().await;
         let mut inner = self.inner.lock().await;
         self.events
             .push(Lvl::Info, Cat::Network, format!("Network change detected: {what}"));

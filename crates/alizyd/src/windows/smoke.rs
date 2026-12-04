@@ -89,3 +89,34 @@ fn remove_firewall_leaves_zero_filters() {
     wfp::remove_all().unwrap();
     assert_eq!(wfp::owned_count().unwrap(), 0);
 }
+
+#[test]
+fn routes_added_and_removed() {
+    use super::{iface, route};
+    use alizy_core::routing::OwnedRoute;
+    if !enabled() {
+        return;
+    }
+    let up = iface::best_uplink(false, None).expect("runner has an IPv4 default route");
+    let dir = std::env::temp_dir().join(format!("alizy-smoke-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut owned = route::Owned::recover(&dir);
+    let r = OwnedRoute {
+        prefix: "192.0.2.1/32".parse().unwrap(),
+        luid: up.luid,
+        next_hop: (!up.next_hop.is_unspecified()).then_some(up.next_hop),
+        metric: 0,
+    };
+    let present = || {
+        iface::routes(iface::ANY_FAMILY).iter().any(|row| {
+            row.DestinationPrefix.PrefixLength == 32
+                && iface::ip_of(&row.DestinationPrefix.Prefix) == Some("192.0.2.1".parse().unwrap())
+        })
+    };
+    assert!(owned.sync(std::slice::from_ref(&r)).is_empty());
+    assert!(present());
+    // A new Owned (service restart) removes what the record lists.
+    drop(owned);
+    let _again = route::Owned::recover(&dir);
+    assert!(!present());
+}

@@ -72,6 +72,78 @@ fn tunnel_route(prefix: &str, metric: u32) -> WinRoute {
     }
 }
 
+/// The physical uplink of one address family: interface and gateway
+/// (`0.0.0.0`/`::` for an on-link default route).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uplink {
+    pub luid: u64,
+    pub next_hop: IpAddr,
+}
+
+/// A concrete Windows route Alizy owns. `next_hop: None` = on-link.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct OwnedRoute {
+    pub prefix: IpNet,
+    pub luid: u64,
+    pub next_hop: Option<IpAddr>,
+    pub metric: u32,
+}
+
+/// Every route Alizy wants right now: the tunnel's routes, host routes to the
+/// endpoints and the split bypass ranges via the physical uplink of their
+/// family. A family without an uplink gets no physical routes (its traffic
+/// then follows the tunnel routes or the kill switch).
+pub fn concrete_routes(
+    plan: Option<&WinPlan>,
+    tunnel_luid: u64,
+    endpoints: &[IpAddr],
+    direct: &[IpNet],
+    up4: Option<Uplink>,
+    up6: Option<Uplink>,
+) -> Vec<OwnedRoute> {
+    let mut out: Vec<OwnedRoute> = Vec::new();
+    if let Some(p) = plan {
+        for r in &p.routes {
+            if r.via == RouteVia::Tunnel {
+                out.push(OwnedRoute {
+                    prefix: r.prefix,
+                    luid: tunnel_luid,
+                    next_hop: None,
+                    metric: r.metric,
+                });
+            }
+        }
+    }
+    let uplink = |v6: bool| if v6 { up6 } else { up4 };
+    let physical = endpoints
+        .iter()
+        .map(|ip| IpNet::from(*ip))
+        .chain(direct.iter().copied());
+    for prefix in physical {
+        if let Some(u) = uplink(matches!(prefix, IpNet::V6(_))) {
+            out.push(OwnedRoute {
+                prefix,
+                luid: u.luid,
+                next_hop: (!u.next_hop.is_unspecified()).then_some(u.next_hop),
+                metric: 0,
+            });
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Routes to add and to delete to get from `current` to `want`.
+pub fn route_diff(current: &[OwnedRoute], want: &[OwnedRoute]) -> (Vec<OwnedRoute>, Vec<OwnedRoute>) {
+    // Sets: split lists can hold thousands of ranges.
+    let cur: std::collections::BTreeSet<&OwnedRoute> = current.iter().collect();
+    let wnt: std::collections::BTreeSet<&OwnedRoute> = want.iter().collect();
+    let add = wnt.difference(&cur).map(|r| (*r).clone()).collect();
+    let del = cur.difference(&wnt).map(|r| (*r).clone()).collect();
+    (add, del)
+}
+
 /// The Windows counterpart of [`route_plan`]. Windows has no policy routing:
 /// a full tunnel uses the two half-defaults (more specific than any `/0`),
 /// proxy mode a high-metric default the system never prefers.
@@ -547,6 +619,73 @@ mod tests {
             .filter(|r| r.via == RouteVia::Tunnel)
             .map(|r| (r.prefix.to_string(), r.metric))
             .collect()
+    }
+
+    fn up(luid: u64, hop: &str) -> Uplink {
+        Uplink {
+            luid,
+            next_hop: hop.parse().unwrap(),
+        }
+    }
+
+    fn owned(prefix: &str, luid: u64, hop: Option<&str>, metric: u32) -> OwnedRoute {
+        OwnedRoute {
+            prefix: prefix.parse().unwrap(),
+            luid,
+            next_hop: hop.map(|h| h.parse().unwrap()),
+            metric,
+        }
+    }
+
+    #[test]
+    fn direct_routes_diff_minimal() {
+        let a = owned("10.1.0.0/16", 7, Some("192.168.1.1"), 0);
+        let b = owned("10.2.0.0/16", 7, Some("192.168.1.1"), 0);
+        let c = owned("10.3.0.0/16", 7, Some("192.168.1.1"), 0);
+        let (add, del) = route_diff(&[a.clone(), b.clone()], &[b, c.clone()]);
+        assert_eq!(add, vec![c]);
+        assert_eq!(del, vec![a]);
+    }
+
+    #[test]
+    fn diff_is_empty_when_equal() {
+        let a = owned("10.1.0.0/16", 7, Some("192.168.1.1"), 0);
+        let (add, del) = route_diff(std::slice::from_ref(&a), std::slice::from_ref(&a));
+        assert!(add.is_empty() && del.is_empty());
+    }
+
+    #[test]
+    fn win_routes_follow_new_gateway() {
+        let w = win_plan(&cfg(), &NetworkPolicy::default());
+        let eps = ["203.0.113.5".parse().unwrap()];
+        let direct = ["198.51.100.0/24".parse().unwrap()];
+        let before = concrete_routes(Some(&w), 99, &eps, &direct, Some(up(7, "192.168.1.1")), None);
+        let after = concrete_routes(Some(&w), 99, &eps, &direct, Some(up(8, "10.0.0.1")), None);
+        let (add, del) = route_diff(&before, &after);
+        let phys = |v: &[OwnedRoute]| v.iter().all(|r| r.luid != 99);
+        assert_eq!(add.len(), 2, "endpoint + direct route move: {add:?}");
+        assert_eq!(del.len(), 2);
+        assert!(phys(&add) && phys(&del), "tunnel routes stay untouched");
+        assert!(add
+            .iter()
+            .all(|r| r.luid == 8 && r.next_hop == Some("10.0.0.1".parse().unwrap())));
+        // Tunnel routes are on-link on the tunnel.
+        assert!(before
+            .iter()
+            .any(|r| r.luid == 99 && r.next_hop.is_none() && r.prefix.to_string() == "0.0.0.0/1"));
+        // Endpoint host route.
+        assert!(before
+            .iter()
+            .any(|r| r.prefix.to_string() == "203.0.113.5/32" && r.luid == 7));
+    }
+
+    #[test]
+    fn no_uplink_means_no_physical_routes() {
+        let w = win_plan(&cfg(), &NetworkPolicy::default());
+        let eps = ["203.0.113.5".parse().unwrap(), "2001:db8::5".parse().unwrap()];
+        let r = concrete_routes(Some(&w), 99, &eps, &[], Some(up(7, "192.168.1.1")), None);
+        assert!(r.iter().any(|r| r.prefix.to_string() == "203.0.113.5/32"));
+        assert!(!r.iter().any(|r| r.prefix.to_string() == "2001:db8::5/128"));
     }
 
     #[test]
