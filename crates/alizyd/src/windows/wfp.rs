@@ -182,6 +182,9 @@ fn owned_filter_ids(e: &Engine) -> Result<Vec<u64>, String> {
             providerKey: &mut provider,
             layerKey: layer_key(l),
             enumType: FWP_FILTER_ENUM_OVERLAPPING,
+            // Boot-time filters are only listed with this flag; without it they
+            // would survive kill-switch-off and block deleting the sublayer.
+            flags: FWP_FILTER_ENUM_FLAG_INCLUDE_BOOTTIME,
             actionMask: 0xFFFF_FFFF,
             ..Default::default()
         };

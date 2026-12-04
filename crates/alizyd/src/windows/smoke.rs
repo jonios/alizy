@@ -214,3 +214,32 @@ fn defender_rules_added_and_removed() {
     rt.block_on(defender::sync(vec![])).unwrap();
     assert!(!defender::exists(), "every Alizy rule is removed by name");
 }
+
+#[test]
+fn kill_switch_off_removes_boot_time_filters_too() {
+    if !enabled() {
+        return;
+    }
+    let _c = Cleanup;
+    let on = kill_switch_plan();
+    let off = FirewallPlan::new(
+        &NetworkPolicy {
+            kill_switch: false,
+            dns_leak_protection: false,
+            ..NetworkPolicy::default()
+        },
+        None,
+    );
+    wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
+    wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
+    let n = wfp::owned_count().unwrap();
+    wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
+    assert_eq!(wfp::owned_count().unwrap(), n, "re-applying must not pile up boot-time filters");
+    wfp::apply(&off, &wfp::TunnelIds::default()).unwrap();
+    assert_eq!(wfp::owned_count().unwrap(), 0, "kill switch off leaves no filter, boot-time ones included");
+    assert!(can_connect(), "kill switch off restores connectivity");
+    wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
+    wfp::remove_all().unwrap();
+    assert_eq!(wfp::owned_count().unwrap(), 0);
+    assert!(can_connect());
+}
