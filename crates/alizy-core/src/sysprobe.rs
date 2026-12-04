@@ -476,6 +476,7 @@ pub fn find_exe(name: &str) -> Option<String> {
     })
 }
 
+#[cfg(not(windows))]
 fn systemctl_active(unit: &str) -> bool {
     let Some(sc) = find_exe("systemctl") else { return false };
     std::process::Command::new(sc)
@@ -487,6 +488,7 @@ fn systemctl_active(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 fn kernel_wireguard(kernel: &str) -> KernelWireguard {
     if Path::new("/sys/module/wireguard").exists() {
         return KernelWireguard::Loaded;
@@ -509,6 +511,7 @@ fn kernel_wireguard(kernel: &str) -> KernelWireguard {
     }
 }
 
+#[cfg(not(windows))]
 fn iptables_flavor() -> IptablesFlavor {
     let Some(ipt) = find_exe("iptables") else {
         return IptablesFlavor::Absent;
@@ -521,6 +524,7 @@ fn iptables_flavor() -> IptablesFlavor {
     }
 }
 
+#[cfg(not(windows))]
 fn ufw_enabled() -> bool {
     std::fs::read_to_string("/etc/ufw/ufw.conf")
         .map(|s| s.lines().any(|l| l.trim().eq_ignore_ascii_case("ENABLED=yes")))
