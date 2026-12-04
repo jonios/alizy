@@ -35,6 +35,7 @@ import { api } from "../../lib/api";
 import { isIP } from "../../lib/validate";
 import { cn } from "../../lib/utils";
 import { t } from "../../i18n";
+import { IS_WINDOWS } from "../../lib/platform";
 import { toast } from "../../store/toast";
 import { usePolicy } from "../../store/policy";
 import { useStatus } from "../../store/status";
@@ -201,9 +202,13 @@ export function NetworkSettings() {
                   {policy.kill_switch && ks && !ks.firewall_verified && (
                     <div className="px-5 pb-4">
                       <Alert tone="warning" title={t("Enabled, but not verified by the firewall")}>
-                        {t(
-                          "The service could not confirm that its blocking rules are active. Traffic may leak. Check the System Check in Settings for firewall conflicts (firewalld/ufw) or missing nftables support.",
-                        )}
+                        {IS_WINDOWS
+                          ? t(
+                              "The service could not confirm that its blocking rules are active. Traffic may leak. Check the System Check in Settings: the Base Filtering Engine service must be running.",
+                            )
+                          : t(
+                              "The service could not confirm that its blocking rules are active. Traffic may leak. Check the System Check in Settings for firewall conflicts (firewalld/ufw) or missing nftables support.",
+                            )}
                       </Alert>
                     </div>
                   )}

@@ -72,7 +72,7 @@ export interface PublicConfig {
   peers: PublicPeer[];
 }
 
-export type DnsBackend = "systemd_resolved" | "resolvconf" | "resolv_conf_file";
+export type DnsBackend = "systemd_resolved" | "resolvconf" | "resolv_conf_file" | "windows";
 
 export interface DaemonStatus {
   state: ConnectionState;

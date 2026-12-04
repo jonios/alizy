@@ -861,4 +861,14 @@ export const fa: Record<string, string> = {
   "Could not connect": "اتصال ممکن نشد",
   "Authentication failed: check the username and password.": "احراز هویت ناموفق بود: نام کاربری و گذرواژه را بررسی کنید.",
   "Could not disconnect": "قطع اتصال ممکن نشد",
+  "Operating system": "سیستم‌عامل",
+  "Build": "بیلد",
+  "Typical fix: start “Alizy VPN service” in Windows Services, or run the Alizy installer again.":
+    "راه‌حل معمول: «Alizy VPN service» را در Services ویندوز اجرا کنید، یا نصب‌کننده‌ی الیزی را دوباره اجرا کنید.",
+  "The service could not confirm that its blocking rules are active. Traffic may leak. Check the System Check in Settings: the Base Filtering Engine service must be running.":
+    "سرویس نتوانست فعال بودن قوانین مسدودسازی را تأیید کند و ممکن است ترافیک نشت کند. «بررسی سیستم» را در تنظیمات ببینید: سرویس Base Filtering Engine باید در حال اجرا باشد.",
+  "Not available on Windows in this build": "در این نسخه روی ویندوز در دسترس نیست",
+  "Windows routes packets by address, not by the program that sent them. The firewall can recognise programs, but sending one app around the VPN safely needs a network driver Alizy doesn’t ship yet. Rather than offer controls that might silently leak traffic, app rules are disabled here.":
+    "ویندوز بسته‌ها را بر اساس نشانی مسیریابی می‌کند، نه برنامه‌ای که آن‌ها را فرستاده. فایروال می‌تواند برنامه‌ها را بشناسد، اما عبور امن یک برنامه از کنار VPN به درایور شبکه‌ای نیاز دارد که الیزی هنوز ندارد. به‌جای ارائه‌ی کنترل‌هایی که ممکن است بی‌صدا ترافیک را نشت دهند، قانون‌های برنامه این‌جا غیرفعال‌اند.",
+  "Per-application rules are not available on Windows in this build.": "قانون‌های مبتنی بر برنامه در این نسخه روی ویندوز در دسترس نیستند.",
 };

@@ -4,6 +4,7 @@ import { Badge } from "../../components/ui/badge";
 import type { ReactNode } from "react";
 import { useRules } from "./store";
 import { t } from "../../i18n";
+import { IS_WINDOWS } from "../../lib/platform";
 
 export function AppsTab() {
   const appRules = useRules().filter((r) => r.target.type === "app");
@@ -21,13 +22,19 @@ export function AppsTab() {
                 <h3 className="text-base font-semibold text-fg">{t("Per-application routing")}</h3>
                 <Badge tone="primary">{t("Planned")}</Badge>
               </div>
-              <p className="text-[13px] text-muted">{t("Not available on Linux in this build")}</p>
+              <p className="text-[13px] text-muted">
+                {IS_WINDOWS ? t("Not available on Windows in this build") : t("Not available on Linux in this build")}
+              </p>
             </div>
           </div>
           <p className="text-[13px] leading-relaxed text-muted">
-            {t(
-              "On Linux, the kernel routes packets by address, not by the program that sent them. Reliable per-app routing requires starting each application inside a dedicated control group (cgroup) that the firewall can recognise — and doing that safely needs a launcher integration Alizy doesn’t ship yet. Rather than offer controls that might silently leak traffic, app rules are disabled here.",
-            )}
+            {IS_WINDOWS
+              ? t(
+                  "Windows routes packets by address, not by the program that sent them. The firewall can recognise programs, but sending one app around the VPN safely needs a network driver Alizy doesn’t ship yet. Rather than offer controls that might silently leak traffic, app rules are disabled here.",
+                )
+              : t(
+                  "On Linux, the kernel routes packets by address, not by the program that sent them. Reliable per-app routing requires starting each application inside a dedicated control group (cgroup) that the firewall can recognise — and doing that safely needs a launcher integration Alizy doesn’t ship yet. Rather than offer controls that might silently leak traffic, app rules are disabled here.",
+                )}
           </p>
           <div className="grid gap-3 @xl:grid-cols-3">
             <Point icon={<Layers />} title={t("How it will work")} text={t("Launch an app through Alizy and it’s placed in a cgroup with its own routing mark.")} />

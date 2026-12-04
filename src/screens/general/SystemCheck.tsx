@@ -11,7 +11,12 @@ import type { Finding, Severity, SystemReport } from "../../lib/types";
 import { cn, errMsg } from "../../lib/utils";
 import { t, tk } from "../../i18n";
 
-const DNS_LABEL = { systemd_resolved: "systemd-resolved", resolvconf: "resolvconf", resolv_conf_file: "/etc/resolv.conf" } as const;
+const DNS_LABEL = {
+  systemd_resolved: "systemd-resolved",
+  resolvconf: "resolvconf",
+  resolv_conf_file: "/etc/resolv.conf",
+  windows: "Windows (per interface)",
+} as const;
 const SEV: Record<Severity, { label: string; tone: BadgeTone; Icon: typeof Info; cls: string }> = {
   blocker: { label: tk("Blockers"), tone: "danger", Icon: CircleX, cls: "border-danger/30 bg-danger/[0.05]" },
   warning: { label: tk("Warnings"), tone: "warning", Icon: TriangleAlert, cls: "border-warning/30 bg-warning/[0.05]" },
@@ -20,6 +25,7 @@ const SEV: Record<Severity, { label: string; tone: BadgeTone; Icon: typeof Info;
 
 export function SystemCheck() {
   const [report, setReport] = useState<SystemReport | null>(null);
+  const win = report?.os.id === "windows";
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -65,21 +71,25 @@ export function SystemCheck() {
           <Findings findings={report.findings} />
 
           <div className="grid grid-cols-2 gap-x-6 gap-y-0 rounded-xl border border-border px-4 py-1 @3xl:grid-cols-3">
-            <Fact label={t("Distribution")}>{report.os.pretty_name || report.os.name}</Fact>
-            <Fact label={t("Kernel")} mono>
+            <Fact label={win ? t("Operating system") : t("Distribution")}>{report.os.pretty_name || report.os.name}</Fact>
+            <Fact label={win ? t("Build") : t("Kernel")} mono>
               {report.kernel}
             </Fact>
-            <Fact label={t("Kernel WireGuard")}>
+            <Fact label={win ? "WireGuardNT" : t("Kernel WireGuard")}>
               <Badge tone={report.kernel_wireguard === "loaded" ? "success" : report.kernel_wireguard === "available" ? "primary" : "danger"}>
                 {report.kernel_wireguard === "loaded" ? t("Loaded") : report.kernel_wireguard === "available" ? t("Available (not loaded)") : t("Missing")}
               </Badge>
             </Fact>
-            <Fact label={t("Package manager")}>
-              <span dir="ltr">{report.package_manager}</span>
-            </Fact>
+            {!win && (
+              <Fact label={t("Package manager")}>
+                <span dir="ltr">{report.package_manager}</span>
+              </Fact>
+            )}
             <Fact label={t("DNS backend")}>
               <span dir="ltr">{DNS_LABEL[report.dns_backend]}</span>
             </Fact>
+            {!win && (
+              <>
             <Fact label="resolv.conf" mono>
               {report.resolv_conf_target ?? t("regular file")}
             </Fact>
@@ -101,6 +111,8 @@ export function SystemCheck() {
             <Fact label="systemd">
               <OnOff on={report.systemd} />
             </Fact>
+              </>
+            )}
           </div>
 
           <div>

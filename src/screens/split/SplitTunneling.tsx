@@ -38,6 +38,7 @@ import { ActiveRulesTab } from "./ActiveRulesTab";
 import { RoutingTest } from "./RoutingTest";
 import { BulkImportDialog } from "./BulkImportDialog";
 import { t } from "../../i18n";
+import { IS_WINDOWS } from "../../lib/platform";
 
 export function SplitTunneling() {
   const { data, loaded, error, saving, load, mutate } = useSplit();
@@ -300,7 +301,11 @@ function Limitations() {
           </li>
           <li>{t("Wildcard and parent-domain rules only apply to names Alizy has resolved; arbitrary unseen subdomains aren’t known in advance.")}</li>
           <li>{t("Routing is per IP address. Bypassing an address shared by a CDN also bypasses the other sites hosted there.")}</li>
-          <li>{t("Per-application rules are not available on Linux in this build.")}</li>
+          <li>
+            {IS_WINDOWS
+              ? t("Per-application rules are not available on Windows in this build.")
+              : t("Per-application rules are not available on Linux in this build.")}
+          </li>
         </ul>
       )}
     </div>

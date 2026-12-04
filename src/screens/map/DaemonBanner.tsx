@@ -2,6 +2,7 @@ import { ServerCrash, Stethoscope } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { useNav } from "../../store/nav";
 import { t } from "../../i18n";
+import { IS_WINDOWS } from "../../lib/platform";
 
 export function DaemonBanner({ error }: { error: string }) {
   const go = useNav((s) => s.go);
@@ -28,7 +29,9 @@ export function DaemonBanner({ error }: { error: string }) {
               {t("Open System Check")}
             </Button>
             <span className="text-xs text-muted">
-              {error.includes("not installed") ? (
+              {IS_WINDOWS ? (
+                <>{t("Typical fix: start “Alizy VPN service” in Windows Services, or run the Alizy installer again.")}</>
+              ) : error.includes("not installed") ? (
                 <>{t("Install it: download and run alizy-installer from the release page.")}</>
               ) : (
                 <>
