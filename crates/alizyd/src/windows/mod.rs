@@ -3,6 +3,11 @@
 //! Protocol drivers create the tunnel interface; this adapter owns routing,
 //! DNS and the firewall for whatever tunnel is up.
 
+pub mod wfp;
+
+#[cfg(test)]
+mod smoke;
+
 use crate::engine::Backend;
 use alizy_core::firewall::FirewallPlan;
 use alizy_core::platform::{AdapterResult, PlatformAdapter};
