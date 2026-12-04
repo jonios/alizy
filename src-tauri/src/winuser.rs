@@ -58,3 +58,37 @@ pub fn in_alizy_users() -> Option<bool> {
     }
     Some(found)
 }
+
+/// Whether the pipe at `h` was created by the service: its owner is
+/// LocalSystem or Administrators, which a squatting user cannot forge.
+pub fn pipe_owned_by_service(h: HANDLE) -> bool {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    let rc = unsafe {
+        GetSecurityInfo(
+            h,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        )
+    };
+    if rc.0 != 0 {
+        return false;
+    }
+    let mut s = windows::core::PWSTR::null();
+    let sid = unsafe { ConvertSidToStringSidW(owner, &mut s) }
+        .ok()
+        .and_then(|()| unsafe { s.to_string() }.ok());
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(s.0.cast())));
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+    }
+    matches!(sid.as_deref(), Some("S-1-5-18") | Some("S-1-5-32-544"))
+}

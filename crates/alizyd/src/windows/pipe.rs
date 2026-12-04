@@ -17,7 +17,9 @@ use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, ImpersonateName
 
 fn sddl() -> String {
     match accounts::group_sid() {
-        Some(g) => format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{g})"),
+        // 0x12008B = FILE_GENERIC_READ | FILE_WRITE_DATA: no FILE_APPEND_DATA,
+        // which for pipes is FILE_CREATE_PIPE_INSTANCE (rogue server instances).
+        Some(g) => format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12008B;;;{g})"),
         // Group missing (not installed properly): administrators only.
         None => "D:P(A;;GA;;;SY)(A;;GA;;;BA)".to_string(),
     }

@@ -75,16 +75,53 @@ async fn connect(path: &str) -> std::io::Result<Box<dyn Stream>> {
     Ok(Box::new(tokio::net::UnixStream::connect(path).await?))
 }
 
+/// Read + write-data only: members may talk to the service but not add pipe
+/// instances (FILE_CREATE_PIPE_INSTANCE shares a bit with FILE_APPEND_DATA).
+#[cfg(windows)]
+pub(crate) const PIPE_CLIENT_ACCESS: u32 = 0x0012_0089 | 0x0000_0002; // FILE_GENERIC_READ | FILE_WRITE_DATA
+
 #[cfg(windows)]
 async fn connect(path: &str) -> std::io::Result<Box<dyn Stream>> {
-    use tokio::net::windows::named_pipe::ClientOptions;
+    use tokio::net::windows::named_pipe::NamedPipeClient;
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING, SECURITY_IDENTIFICATION,
+        SECURITY_SQOS_PRESENT,
+    };
     const ERROR_PIPE_BUSY: i32 = 231;
+    // Synchronous part: no raw handle may live across an await.
+    let open = || -> std::io::Result<Option<NamedPipeClient>> {
+        let h = unsafe {
+            CreateFileW(
+                &HSTRING::from(path),
+                PIPE_CLIENT_ACCESS,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                // The service may identify us, never act as us.
+                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                None,
+            )
+        };
+        let h = match h {
+            Ok(h) => h,
+            Err(e) if e.code().0 & 0xFFFF == ERROR_PIPE_BUSY => return Ok(None),
+            Err(e) => return Err(std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)),
+        };
+        let owned = crate::winuser::pipe_owned_by_service(h);
+        let client = unsafe { NamedPipeClient::from_raw_handle(h.0) }?;
+        if !owned {
+            return Err(std::io::Error::other(
+                "refusing to talk to \\\\.\\pipe\\alizyd: it is not owned by the Alizy service (another program created it)",
+            ));
+        }
+        Ok(Some(client))
+    };
     loop {
-        match ClientOptions::new().open(path) {
-            Ok(c) => return Ok(Box::new(c)),
+        match open()? {
+            Some(c) => return Ok(Box::new(c)),
             // All instances busy: the caller's timeout bounds this loop.
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => tokio::time::sleep(Duration::from_millis(50)).await,
-            Err(e) => return Err(e),
+            None => tokio::time::sleep(Duration::from_millis(50)).await,
         }
     }
 }
