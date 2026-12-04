@@ -12,6 +12,13 @@ use std::net::SocketAddr;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const SOCKET_PATH: &str = "/run/alizy/alizyd.sock";
+/// Windows: the service's named pipe (local clients only; DACL set by alizyd).
+pub const PIPE_NAME: &str = r"\\.\pipe\alizyd";
+/// Default daemon address for this OS (`ALIZY_SOCKET` overrides it in clients).
+#[cfg(windows)]
+pub const DEFAULT_ADDR: &str = PIPE_NAME;
+#[cfg(not(windows))]
+pub const DEFAULT_ADDR: &str = SOCKET_PATH;
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 
 /// A connect request: which profile, and its full protocol configuration.
@@ -561,6 +568,17 @@ pub struct RouteTest {
     pub cnames: Vec<String>,
     pub entries: Vec<RouteTestEntry>,
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::*;
+
+    #[test]
+    fn pipe_name_is_local() {
+        assert!(PIPE_NAME.starts_with(r"\\.\pipe\"));
+        assert!(PIPE_NAME.ends_with("alizyd"));
+    }
 }
 
 #[cfg(test)]

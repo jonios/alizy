@@ -31,4 +31,16 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 ureq = "2"
 flate2 = "1"
+
+[target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["user", "net"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_NetManagement",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+  "Win32_System_WindowsProgramming",
+] }

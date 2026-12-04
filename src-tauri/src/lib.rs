@@ -8,6 +8,8 @@ mod poller;
 mod state;
 mod tray;
 mod update;
+#[cfg(windows)]
+mod winuser;
 
 use state::{AppSettings, AppState, SETTINGS_KEY};
 use std::sync::Arc;
@@ -18,6 +20,7 @@ pub fn run() {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("ALIZY_LOG").unwrap_or_else(|_| "info".into()))
         .init();
 
+    #[cfg(unix)]
     if nix::unistd::geteuid().is_root() {
         eprintln!(
             "Alizy must not run as root. Start it as your normal user; privileged work is done by the alizyd service."

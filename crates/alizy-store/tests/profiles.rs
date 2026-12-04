@@ -2,6 +2,7 @@
 //! file secret backend (the keyring backend needs a desktop session).
 
 use alizy_store::{Db, ProfileManager, SecretStore};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 const PRIV: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
@@ -46,15 +47,18 @@ async fn import_valid_reject_invalid_and_detect_duplicates() {
     assert!(!String::from_utf8_lossy(&wal).contains(PRIV));
 
     // Secret file has restrictive permissions; db dir is 0700.
-    let mode = std::fs::metadata(dir.path().join(format!("secrets/{id}.json")))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
-    assert_eq!(
-        std::fs::metadata(dir.path().join("data")).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(dir.path().join(format!("secrets/{id}.json")))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(dir.path().join("data")).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
 
     // Full config reassembles with secrets.
     let full = m.full_config(&id).await.unwrap();
@@ -124,6 +128,7 @@ async fn rename_duplicate_delete_and_backup_restore() {
 
     let backup = dir.path().join("backup.json");
     assert_eq!(m.backup(&backup).await.unwrap(), 2);
+    #[cfg(unix)]
     assert_eq!(std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777, 0o600);
 
     // Deletion removes row and secret.

@@ -11,6 +11,7 @@ use alizy_core::profile::{fingerprint, name_from_filename, sanitize_name};
 use alizy_core::ssh::{self, HostKey, SshConfig, SshPublic};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -114,11 +115,11 @@ pub fn write_private_file(path: &Path, data: &[u8]) -> Result<(), ManagerError> 
     // Fresh, unpredictable temp name, created exclusively and never through a
     // symlink, so a pre-planted file in a shared directory cannot capture keys.
     let tmp = path.with_extension(format!("alizy-{}.partial", uuid::Uuid::new_v4().simple()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .mode(0o600)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.custom_flags(libc::O_NOFOLLOW).mode(0o600);
+    let mut f = opts
         .open(&tmp)
         .map_err(|e| ManagerError::Io(format!("{}: {e}", tmp.display())))?;
     f.write_all(data).map_err(|e| ManagerError::Io(e.to_string()))?;

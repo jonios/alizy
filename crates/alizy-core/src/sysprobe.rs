@@ -567,6 +567,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn systemd_resolvconf_shim_is_not_resolvconf() {
         let dir = std::env::temp_dir().join(format!("alizy-shim-{}", std::process::id()));

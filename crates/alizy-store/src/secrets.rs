@@ -10,6 +10,7 @@
 //! the UI so the user knows which one protects their keys.
 
 use alizy_core::config::ProfileSecrets;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
@@ -71,18 +72,17 @@ fn explain(e: &keyring::Error) -> String {
 
 fn file_put(dir: &Path, id: &str, json: &str) -> Result<(), SecretError> {
     std::fs::create_dir_all(dir).map_err(store_err)?;
+    #[cfg(unix)]
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(store_err)?;
     let path = dir.join(format!("{id}.json"));
     let tmp = dir.join(format!(".{id}.tmp"));
     {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(store_err)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&tmp).map_err(store_err)?;
         f.write_all(json.as_bytes()).map_err(store_err)?;
         f.sync_all().map_err(store_err)?;
     }
@@ -129,6 +129,18 @@ impl SecretStore {
                 file_dir: fallback_dir.to_path_buf(),
                 fallback_reason: None,
             },
+            // Windows Credential Manager is part of every user session; a
+            // failed probe is reported on use instead of falling back to files.
+            #[cfg(windows)]
+            Err(e) => {
+                tracing::warn!("Credential Manager probe failed: {}", explain(&e));
+                Self {
+                    backend: Backend::Keyring,
+                    file_dir: fallback_dir.to_path_buf(),
+                    fallback_reason: None,
+                }
+            }
+            #[cfg(not(windows))]
             Err(e) => {
                 let reason = explain(&e);
                 tracing::warn!("keyring unavailable: {reason}; using restricted-permission file storage");

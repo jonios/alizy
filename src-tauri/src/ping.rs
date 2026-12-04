@@ -24,20 +24,32 @@
 //!   park the error on the socket for *any* ICMP error, fatal or not.
 //!
 //! Either way the probe reports what is actually happening on the wire.
+//!
+//! Windows has no ping sockets; there the probe uses the IP Helper ICMP API
+//! (`IcmpSendEcho2` / `Icmp6SendEcho2`), which any user may call.
 
+#[cfg(unix)]
 use nix::errno::Errno;
+#[cfg(unix)]
 use nix::sys::socket::{
     bind, connect, getsockname, recv, send, setsockopt, socket, sockopt, AddressFamily, MsgFlags, SockFlag,
     SockProtocol, SockType, SockaddrStorage,
 };
+#[cfg(unix)]
 use nix::sys::time::TimeValLike;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, ToSocketAddrs};
+#[cfg(unix)]
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
@@ -47,10 +59,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(1000);
 const CONCURRENCY: usize = 16;
 /// Addresses tried per host before giving up (dual-stack hosts get two).
 const MAX_ADDRS: usize = 3;
+#[cfg(unix)]
 const ICMP_HEADER: usize = 8;
 const PAYLOAD: usize = 16;
 const PAYLOAD_BYTES: [u8; PAYLOAD] = *b"alizy-ping-v1.0!";
 
+#[cfg(unix)]
 static SEQ: AtomicU16 = AtomicU16::new(1);
 
 /// Outcome of one profile's endpoint probe. `latency_ms` and `error` are
@@ -159,6 +173,7 @@ fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
     Ok(addrs)
 }
 
+#[cfg(unix)]
 /// One probe: bind an ephemeral port, connect, send an echo request and wait
 /// for the matching reply. Returns the round trip in milliseconds.
 fn probe(dst: IpAddr) -> Result<u64, String> {
@@ -218,6 +233,7 @@ fn probe(dst: IpAddr) -> Result<u64, String> {
     }
 }
 
+#[cfg(unix)]
 fn open_socket(family: AddressFamily, proto: SockProtocol) -> Result<OwnedFd, String> {
     socket(family, SockType::Datagram, SockFlag::empty(), proto).map_err(|e| match e {
         Errno::EACCES | Errno::EPERM => {
@@ -228,6 +244,7 @@ fn open_socket(family: AddressFamily, proto: SockProtocol) -> Result<OwnedFd, St
     })
 }
 
+#[cfg(unix)]
 fn local_port(fd: &OwnedFd) -> u16 {
     getsockname::<SockaddrStorage>(fd.as_raw_fd())
         .ok()
@@ -239,6 +256,7 @@ fn local_port(fd: &OwnedFd) -> u16 {
         .unwrap_or(0)
 }
 
+#[cfg(unix)]
 fn sock_err(err: Errno) -> String {
     match err {
         Errno::EAGAIN => "timeout".into(),
@@ -262,6 +280,7 @@ fn sock_err(err: Errno) -> String {
     }
 }
 
+#[cfg(unix)]
 /// Echo request: type/code/sequence and payload are ours; the id and the
 /// checksum are rewritten by the kernel (`ping_*_sendmsg`), but both are
 /// filled in correctly so the packet stays valid if that ever changes.
@@ -282,6 +301,7 @@ fn echo_request(id: u16, seq: u16, v6: bool) -> Vec<u8> {
     pkt
 }
 
+#[cfg(unix)]
 /// Matching echo reply → round trip in milliseconds, otherwise `None`.
 fn echo_reply(buf: &[u8], seq: u16, v6: bool, started: Instant) -> Option<u64> {
     if buf.len() < ICMP_HEADER {
@@ -299,6 +319,7 @@ fn echo_reply(buf: &[u8], seq: u16, v6: bool, started: Instant) -> Option<u64> {
     Some(((micros + 500) / 1000).max(1))
 }
 
+#[cfg(unix)]
 /// Internet checksum (RFC 1071) as used by ICMP.
 fn checksum(data: &[u8]) -> u16 {
     let mut sum: u32 = 0;
@@ -315,10 +336,110 @@ fn checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
+/// One probe through the IP Helper ICMP API. Returns the round trip in ms.
+#[cfg(windows)]
+fn probe(dst: IpAddr) -> Result<u64, String> {
+    use windows::Win32::Foundation::GetLastError;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, ICMPV6_ECHO_REPLY_LH,
+        ICMP_ECHO_REPLY,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6};
+
+    let timeout = PROBE_TIMEOUT.as_millis() as u32;
+    // Room for the reply struct, our payload and an ICMP error (IP Helper docs: +8 +sizeof(IO_STATUS_BLOCK)).
+    let mut reply = vec![0u8; 512];
+    let sent = unsafe {
+        match dst {
+            IpAddr::V4(a) => {
+                let h = IcmpCreateFile().map_err(|e| e.to_string())?;
+                let n = IcmpSendEcho2(
+                    h,
+                    None,
+                    None,
+                    None,
+                    u32::from_ne_bytes(a.octets()),
+                    PAYLOAD_BYTES.as_ptr().cast(),
+                    PAYLOAD as u16,
+                    None,
+                    reply.as_mut_ptr().cast(),
+                    reply.len() as u32,
+                    timeout,
+                );
+                let err = GetLastError().0;
+                let _ = IcmpCloseHandle(h);
+                if n == 0 {
+                    return Err(icmp_err(err));
+                }
+                let r = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
+                (r.Status, r.RoundTripTime)
+            }
+            IpAddr::V6(a) => {
+                let h = Icmp6CreateFile().map_err(|e| e.to_string())?;
+                let sockaddr = |ip: std::net::Ipv6Addr| SOCKADDR_IN6 {
+                    sin6_family: AF_INET6,
+                    sin6_addr: IN6_ADDR {
+                        u: IN6_ADDR_0 { Byte: ip.octets() },
+                    },
+                    ..Default::default()
+                };
+                let src = sockaddr(std::net::Ipv6Addr::UNSPECIFIED);
+                let dst = sockaddr(a);
+                let n = Icmp6SendEcho2(
+                    h,
+                    None,
+                    None,
+                    None,
+                    &src,
+                    &dst,
+                    PAYLOAD_BYTES.as_ptr().cast(),
+                    PAYLOAD as u16,
+                    None,
+                    reply.as_mut_ptr().cast(),
+                    reply.len() as u32,
+                    timeout,
+                );
+                let err = GetLastError().0;
+                let _ = IcmpCloseHandle(h);
+                if n == 0 {
+                    return Err(icmp_err(err));
+                }
+                let r = &*(reply.as_ptr() as *const ICMPV6_ECHO_REPLY_LH);
+                (r.Status, r.RoundTripTime)
+            }
+        }
+    };
+    match sent {
+        (0, rtt) => Ok(u64::from(rtt).max(1)),
+        (status, _) => Err(icmp_err(status)),
+    }
+}
+
+/// IP Helper status / Win32 error → the same short reasons as on Linux.
+#[cfg(any(windows, test))]
+fn icmp_err(code: u32) -> String {
+    match code {
+        11010 => "timeout".into(),                             // IP_REQ_TIMED_OUT
+        5 | 11050 => "blocked".into(),                         // access denied / IP_GENERAL_FAILURE (local filter)
+        11002..=11005 | 11013 | 11018 => "unreachable".into(), // dest net/host/prot/port, TTL expired, bad dest
+        other => format!("ICMP error {other}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
+    use std::time::Instant;
 
+    #[test]
+    fn icmp_status_maps_like_linux() {
+        assert_eq!(icmp_err(11010), "timeout");
+        assert_eq!(icmp_err(11003), "unreachable");
+        assert_eq!(icmp_err(5), "blocked");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn request_carries_type_sequence_and_a_valid_checksum() {
         let pkt = echo_request(0x1234, 7, false);
@@ -335,6 +456,7 @@ mod tests {
         assert_ne!(pkt[2] | pkt[3], 0, "checksum should not be zero");
     }
 
+    #[cfg(unix)]
     #[test]
     fn ipv6_request_leaves_the_checksum_to_the_kernel() {
         let pkt = echo_request(0x1234, 7, true);
@@ -342,6 +464,7 @@ mod tests {
         assert_eq!(&pkt[2..4], &[0, 0], "kernel computes the ICMPv6 checksum");
     }
 
+    #[cfg(unix)]
     #[test]
     fn replies_are_matched_by_type_and_sequence() {
         let started = Instant::now();
