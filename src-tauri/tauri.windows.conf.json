@@ -17,7 +17,12 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
-        "installerHooks": "windows/installer.nsh"
+        "template": "windows/installer.nsi",
+        "installerHooks": "windows/installer.nsh",
+        "languages": [
+          "English",
+          "Farsi"
+        ]
       }
     }
   }

@@ -7,6 +7,14 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:ProgramFiles 'Alizy'
 
 function Install { Start-Process -FilePath $Installer -ArgumentList '/S' -Wait }
+# An upgrade as the installer performs it: Alizy's NSIS template always runs
+# the previous uninstaller with /UPDATE (installer.nsi; checked against
+# Tauri's template in CI), then installs.
+function Upgrade {
+    Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S', '/UPDATE', "_?=$dir" -Wait
+    if (Test-Online) { throw 'the old uninstaller in upgrade mode dropped the kill switch' }
+    Install
+}
 
 try {
     Install
@@ -17,7 +25,7 @@ try {
     Enable-KillSwitch
     if (Test-Online) { throw 'kill switch on but outbound TCP still works' }
 
-    Install # upgrade over the running install
+    Upgrade
     if (Test-Online) { throw 'the upgrade dropped the kill switch' }
     Wait-AlizydRunning
     if (Test-Online) { throw 'the upgraded service does not block' }

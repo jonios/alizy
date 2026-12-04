@@ -41,6 +41,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: npm run build
+      - name: Windows NSIS template matches the installed Tauri CLI
+        run: python3 scripts/release/windows/nsis-template.py --check
       - name: Shell scripts parse
         run: for f in packaging/installer/alizy-installer.sh scripts/release/*.sh tests/installer/run.sh; do bash -n "$f"; done
 
