@@ -27,6 +27,10 @@ has created the draft release, and attaches the installer to it.
   URLs and SHA-256; `scripts/release/windows/fetch-deps.ps1` refuses any mismatch. To
   update one, change its `version`, `url` and `sha256` together (and re-check
   `crates/alizyd/src/wgnt.rs` against the new `wireguard.h` for WireGuardNT).
+* **NSIS template:** `src-tauri/windows/installer.nsi` is Tauri's own template with one
+  change (an installer always runs the old uninstaller with `/UPDATE`, so upgrades keep
+  the service and kill switch). After updating `@tauri-apps/cli`, run
+  `scripts/release/windows/nsis-template.py`; CI fails while the file is stale.
 * **Signing (optional):** set the repository secrets `WINDOWS_CERT_PFX` (base64 of a
   `.pfx` code-signing certificate) and `WINDOWS_CERT_PASSWORD`; the job then signs the
   installer with `signtool` and an RFC 3161 timestamp. Without them the installer is

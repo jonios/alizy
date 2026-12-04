@@ -519,3 +519,15 @@ kill switch, uninstall removes everything). On a real PC, record PASS/FAIL for:
 | W15 | Uninstall with kill switch on | Internet restored; no *Alizy* filters in `netsh wfp show filters`; no `alizyd` service |
 | W16 | Persian UI on Windows | Right-to-left layout, Windows-specific texts translated |
 
+Open questions to settle on the first real run (could not be decided without Windows):
+
+* Do WireGuardNT's kernel sockets match the WFP `ALE_USER_ID` = LocalSystem condition? If
+  not, WireGuard handshakes are blocked under the kill switch (fails closed) — W3.
+* Does WFP accept the boot-time filters in Alizy's persistent sublayer? (`alizyd.log` warns
+  if not.) — W4.
+* Win32-OpenSSH under the service: `-F NUL`, the askpass path under `Program Files`,
+  `SSH_ASKPASS_REQUIRE=force` without a console — W9.
+* `tun2socks -device tun://Alizy` creates the adapter with that alias — W9.
+* WireGuardNT/Wintun adapters disappear when the service is killed — W5.
+* GitHub's runner keeps its connection to GitHub while the smoke tests block outbound traffic.
+
