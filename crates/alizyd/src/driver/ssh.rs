@@ -312,6 +312,7 @@ mod tests {
                 ssh_uid: Some(60123),
                 socks_port: Some(40000),
                 block_udp: true,
+                ssh_app_ids: vec![],
             }
         );
         let text = FirewallPlan::new(

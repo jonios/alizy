@@ -39,6 +39,18 @@ pub enum ConnectionMode {
 const LAN_V4: &str = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255";
 const LAN_V6: &str = "fe80::/10, fc00::/7, ff00::/8";
 
+/// The LAN ranges above as networks (`255.255.255.255` as a /32).
+pub(crate) fn lan_nets(v6: bool) -> Vec<ipnet::IpNet> {
+    let list = if v6 { LAN_V6 } else { LAN_V4 };
+    list.split(", ")
+        .map(|s| {
+            s.parse::<ipnet::IpNet>()
+                .or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from))
+                .expect("static LAN range")
+        })
+        .collect()
+}
+
 /// User-facing network policy, persisted by the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -138,6 +150,10 @@ pub struct TunnelRules {
     /// Reject UDP leaving the tunnel interface (the SSH tunnel cannot carry it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub block_udp: bool,
+    /// Windows: lower-cased paths of the executables that may use ssh's SOCKS
+    /// port (tun2socks and the service), the counterpart of `ssh_uid`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_app_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,6 +915,7 @@ mod tests {
             ssh_uid: Some(SSH_UID),
             socks_port: Some(1080),
             block_udp: true,
+            ssh_app_ids: vec![],
         })
     }
 

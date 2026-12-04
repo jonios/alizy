@@ -14,6 +14,7 @@ pub mod split;
 pub mod ssh;
 pub mod state;
 pub mod sysprobe;
+pub mod wfp;
 
 pub use config::{parse, ConfigError, ParseOutcome, PublicConfig, WgConfig};
 pub use firewall::{FirewallPlan, NetworkPolicy};
