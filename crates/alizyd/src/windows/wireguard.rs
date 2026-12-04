@@ -30,7 +30,6 @@ const ERROR_MORE_DATA: i32 = 234;
 type Handle = *mut c_void;
 type CreateFn = unsafe extern "system" fn(*const u16, *const u16, *const GUID) -> Handle;
 type CloseFn = unsafe extern "system" fn(Handle);
-type LuidFn = unsafe extern "system" fn(Handle, *mut u64);
 type StateFn = unsafe extern "system" fn(Handle, i32) -> i32;
 type SetCfgFn = unsafe extern "system" fn(Handle, *const u8, u32) -> i32;
 type GetCfgFn = unsafe extern "system" fn(Handle, *mut u8, *mut u32) -> i32;
@@ -41,7 +40,6 @@ struct Api {
     _lib: Library,
     create: Symbol<CreateFn>,
     close: Symbol<CloseFn>,
-    luid: Symbol<LuidFn>,
     set_state: Symbol<StateFn>,
     set_cfg: Symbol<SetCfgFn>,
     get_cfg: Symbol<GetCfgFn>,
@@ -97,7 +95,6 @@ fn load(path: &Path) -> Result<Api, String> {
         for n in [
             b"WireGuardCreateAdapter\0".as_slice(),
             b"WireGuardCloseAdapter\0",
-            b"WireGuardGetAdapterLUID\0",
             b"WireGuardSetAdapterState\0",
             b"WireGuardSetConfiguration\0",
             b"WireGuardGetConfiguration\0",
@@ -110,7 +107,6 @@ fn load(path: &Path) -> Result<Api, String> {
         let api = Api {
             create: lib.get(b"WireGuardCreateAdapter\0").map_err(|e| e.to_string())?,
             close: lib.get(b"WireGuardCloseAdapter\0").map_err(|e| e.to_string())?,
-            luid: lib.get(b"WireGuardGetAdapterLUID\0").map_err(|e| e.to_string())?,
             set_state: lib.get(b"WireGuardSetAdapterState\0").map_err(|e| e.to_string())?,
             set_cfg: lib.get(b"WireGuardSetConfiguration\0").map_err(|e| e.to_string())?,
             get_cfg: lib.get(b"WireGuardGetConfiguration\0").map_err(|e| e.to_string())?,
@@ -168,17 +164,6 @@ pub fn remove(iface: &str) -> Result<(), String> {
         unsafe { (api.close)(a.0) };
     }
     Ok(())
-}
-
-/// NET_LUID of the adapter for `iface`.
-pub fn luid(iface: &str) -> Option<u64> {
-    with_adapter(iface, |api, h| {
-        let mut l = 0u64;
-        unsafe { (api.luid)(h, &mut l) };
-        Ok(l)
-    })
-    .ok()
-    .flatten()
 }
 
 impl WgOps for WinWg {

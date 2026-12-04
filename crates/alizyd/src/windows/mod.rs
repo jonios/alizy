@@ -9,12 +9,15 @@
 //! tunnel adapter exists its LUID is unknown, so the firewall is applied
 //! again once the interface is up (with tunnel permits) and once it is gone.
 
+pub mod accounts;
 pub mod askpass;
 pub mod defender;
 pub mod dns;
 pub mod iface;
 pub mod netmon;
+pub mod pipe;
 pub mod route;
+pub mod service;
 pub mod ssh;
 pub mod token;
 pub mod wfp;

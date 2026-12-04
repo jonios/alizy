@@ -663,7 +663,8 @@ pub fn verify(s: &Snapshot) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Number of filters currently in Alizy's sublayer (diagnostics, tests).
+/// Number of filters currently in Alizy's sublayer (tests).
+#[cfg(test)]
 pub fn owned_count() -> Result<usize, String> {
     let e = Engine::open()?;
     Ok(owned_filter_ids(&e)?.len())

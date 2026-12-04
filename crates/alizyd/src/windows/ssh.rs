@@ -354,6 +354,7 @@ async fn start_children(
                 format!("could not start the DNS forwarder on {SSH_DNS_FORWARDER}: {e}")
             })
         })?;
+    tracing::debug!(listen = %dns.local_addr(), "SSH tunnel DNS forwarder started");
     Ok(WinSshTunnel {
         ssh,
         tun2socks,

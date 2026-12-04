@@ -4,7 +4,6 @@
 //! `windows::ssh`.
 
 use crate::cancel::CancelToken;
-use crate::exec::argv;
 use alizy_core::ipc::ErrorCode;
 use alizy_core::ssh::{HostKey, SshConfig, SshPublic};
 use std::collections::VecDeque;
@@ -12,7 +11,9 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use tokio::io::{AsyncRead, AsyncReadExt};
+#[cfg(unix)]
 use tokio::task::JoinHandle;
 
 /// The OS null device (OpenSSH's `-F` / known-hosts placeholder).
@@ -178,11 +179,13 @@ pub struct SshUp<'a> {
     pub iface: &'a str,
     pub cfg: &'a SshConfig,
     /// The identity ssh runs as (Linux: `alizy-ssh`'s uid and primary gid).
+    #[cfg_attr(windows, allow(dead_code))]
     pub user: SshUser,
     pub runtime: &'a Path,
     /// Loopback port for `ssh -D`, chosen (and allowed in the firewall) by the engine.
     pub socks_port: u16,
     pub upstreams: Vec<IpAddr>,
+    #[cfg_attr(windows, allow(dead_code))]
     pub ipv6: bool,
     /// Bumped by the engine (without its lock) when the user disconnects.
     pub cancel: CancelToken,
@@ -216,6 +219,7 @@ impl TailBuf {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn capture(mut r: impl AsyncRead + Unpin + Send + 'static, buf: TailBuf) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut chunk = [0u8; 1024];
@@ -267,15 +271,16 @@ pub fn ssh_argv(cfg: &SshConfig, socks_port: u16, runtime: &Path) -> Vec<String>
 }
 
 pub fn keyscan_argv(host: IpAddr, port: u16) -> Vec<String> {
-    argv(&[
-        "-T",
-        "8",
-        "-t",
-        "ed25519,ecdsa,rsa",
-        "-p",
-        &port.to_string(),
-        &host.to_string(),
-    ])
+    [
+        "-T".to_string(),
+        "8".into(),
+        "-t".into(),
+        "ed25519,ecdsa,rsa".into(),
+        "-p".into(),
+        port.to_string(),
+        host.to_string(),
+    ]
+    .into()
 }
 
 /// First usable key from `ssh-keyscan` output, preferring ed25519 > ecdsa > rsa.

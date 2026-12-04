@@ -141,7 +141,6 @@ fn wireguardnt_adapter_lifecycle() {
             .await
             .unwrap();
         assert!(iface::luid_by_alias("AlizySmoke").is_some());
-        assert_eq!(wireguard::luid("AlizySmoke"), iface::luid_by_alias("AlizySmoke"));
         let s = wg.stats("AlizySmoke").await.unwrap().unwrap();
         assert_eq!(s.endpoint, Some("192.0.2.10:51820".parse().unwrap()));
         wg.set_endpoint(

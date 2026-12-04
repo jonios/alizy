@@ -17,7 +17,9 @@ use alizy_core::config::WgConfig;
 use alizy_core::ipc::TunnelStats;
 use alizy_core::keys::PublicKey;
 use ipnet::IpNet;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+#[cfg(test)]
+use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use zeroize::Zeroizing;
 
 pub const IFACE_SIZE: usize = 80;
@@ -198,7 +200,8 @@ pub fn decode_stats(b: &[u8]) -> Option<TunnelStats> {
     Some(s)
 }
 
-/// The address an allowed-IP entry at `b` describes (tests and diagnostics).
+/// The address an allowed-IP entry at `b` describes (tests).
+#[cfg(test)]
 pub fn decode_allowed_ip(b: &[u8]) -> Option<IpNet> {
     let cidr = b[18];
     let ip = match get_u16(b, 16) {

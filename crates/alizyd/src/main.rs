@@ -1,10 +1,7 @@
 //! alizyd — Alizy's privileged system service.
 //!
-//! The GUI never runs as root; it talks to this daemon over a Unix socket.
-
-// The Windows service entry point lands with the adapter; until then the
-// shared modules are built (and type-checked) but not used on Windows.
-#![cfg_attr(windows, allow(dead_code))]
+//! The GUI never runs privileged; it talks to this daemon over a Unix socket
+//! (Linux) or a named pipe (Windows).
 
 #[cfg(target_os = "linux")]
 mod askpass;
@@ -20,7 +17,7 @@ mod egress;
 mod engine;
 #[cfg(any(target_os = "linux", windows))]
 mod events;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 mod exec;
 #[cfg(any(target_os = "linux", windows))]
 mod lan_proxy;
@@ -45,7 +42,12 @@ mod wgnt;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn main() {
+    windows::service::main()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
     eprintln!("alizyd: this platform is not implemented yet. See docs/PLATFORMS.md.");
     std::process::exit(2);
