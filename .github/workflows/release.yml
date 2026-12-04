@@ -78,6 +78,8 @@ jobs:
             echo
             echo "Full guide: https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/INSTALLATION.md"
             echo
+            echo "**Windows 10 (2004+) / 11:** download \`Alizy_${TAG#v}_x64-setup.exe\` and run it (checksums in \`SHA256SUMS-windows\`). Guide: https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/INSTALLATION.md#windows"
+            echo
             echo "### SHA-256"
             echo
             echo '```'

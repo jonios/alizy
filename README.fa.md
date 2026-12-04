@@ -55,7 +55,12 @@
 
 ## نصب
 
-الیزی روی **لینوکس x86_64 با systemd و glibc نسخه‌ی 2.35 یا بالاتر** اجرا می‌شود: Ubuntu 22.04
+**ویندوز ۱۰ (نسخه‌ی 2004 به بعد) و ویندوز ۱۱، x86_64:** فایل `Alizy_<version>_x64-setup.exe` را از
+[آخرین نسخه](https://github.com/jonios/alizy/releases/latest) دانلود و اجرا کنید و درخواست دسترسی
+مدیر را تأیید کنید. این نصب‌کننده برنامه و سرویس VPN الیزی را نصب می‌کند؛ اگر برنامه خواست، یک بار
+از حساب ویندوز خارج و دوباره وارد شوید. جزئیات: [docs/INSTALLATION.md → Windows](docs/INSTALLATION.md#windows).
+
+**لینوکس:** الیزی روی **لینوکس x86_64 با systemd و glibc نسخه‌ی 2.35 یا بالاتر** اجرا می‌شود: Ubuntu 22.04
 به بعد، Debian 12 به بعد، Fedora 36 به بعد، Arch، Omarchy، Linux Mint 21 به بعد و توزیع‌های دیگر.
 
 1. از [آخرین نسخه](https://github.com/jonios/alizy/releases/latest) فایل‌های

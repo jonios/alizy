@@ -491,3 +491,31 @@ packages is standard makepkg), a clean-chroot build (`devtools` not installed), 
 GitHub tag (does not exist yet), aarch64, re-login group activation (this account has
 `Linger=yes`, so only the reboot path applies here), the `pre_remove` resolv.conf restore
 (this machine uses systemd-resolved), bit-for-bit reproducibility.
+
+## Windows checklist
+
+Not yet run on real hardware. CI (`windows-2022`, Administrator) already covers: WFP
+apply/verify/remove, routes, WireGuardNT adapter lifecycle, Defender rules, the
+restricted token, the installed service (kill switch blocks, survives a killed service,
+`--remove-firewall` restores connectivity) and the installer (install, upgrade keeps the
+kill switch, uninstall removes everything). On a real PC, record PASS/FAIL for:
+
+| # | Scenario | Expected |
+|---|---|---|
+| W1 | Fresh install as a standard user approving UAC with an admin password | The standard user (console session) is in *Alizy Users*; after one sign-out the app reaches the service |
+| W2 | WireGuard connect, full tunnel | Traffic and DNS via the tunnel; `ipleak`/`dnsleaktest` show only the VPN; handshake time updates |
+| W3 | Kill switch on, tunnel down | No traffic except LAN (when allowed), DHCP and loopback; the WireGuard handshake still reaches the endpoint |
+| W4 | Kill switch on, reboot | Blocked from boot until the service starts; then reconnect (auto-connect) |
+| W5 | `taskkill /F /IM alizyd.exe` while connected | Still blocked; service restarts within seconds and reconnects |
+| W6 | Wi-Fi → Ethernet, sleep/resume | Endpoint and bypass routes follow the new uplink; no leak during the switch |
+| W7 | IPv6 off | No IPv6 traffic, inside or outside the tunnel |
+| W8 | Split tunnel by IP and by domain | Bypassed addresses leave via the physical uplink (`Find-NetRoute`), others via the tunnel; route test in the app matches |
+| W9 | SSH profile: first connect (host key prompt), password, reconnect | Host key pinned; wrong password → *authentication failed*; UDP blocked over SSH |
+| W10 | Proxy mode | System traffic direct; SOCKS5/HTTP on 127.0.0.1 go via the tunnel; with the tunnel down they refuse |
+| W11 | LAN sharing from a phone on the same Wi-Fi | Works through Defender (rule *Alizy LAN proxy*, local subnet only); turning it off removes the rule |
+| W12 | WSL2 (default NAT) and Mobile Hotspot clients with kill switch on | Blocked unless the tunnel is up |
+| W13 | WSL2 mirrored networking, Hyper-V external switch | Document the observed behaviour (expected *not* covered) |
+| W14 | Upgrade while connected | Kill switch stays; the new service reconnects |
+| W15 | Uninstall with kill switch on | Internet restored; no *Alizy* filters in `netsh wfp show filters`; no `alizyd` service |
+| W16 | Persian UI on Windows | Right-to-left layout, Windows-specific texts translated |
+

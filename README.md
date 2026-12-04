@@ -65,8 +65,13 @@ the documentation ranges.
 
 ## Install
 
-Alizy runs on **x86_64 Linux with systemd and glibc 2.35+**: Ubuntu 22.04+, Debian 12+,
-Fedora 36+, Arch, Omarchy, Linux Mint 21+ and others.
+**Windows 10 (2004+) / 11, x86_64:** download `Alizy_<version>_x64-setup.exe` from the
+[latest release](https://github.com/jonios/alizy/releases/latest), run it and approve the
+administrator prompt. It installs the app and the Alizy VPN service; sign out and back in
+once if the app asks. Details: [docs/INSTALLATION.md → Windows](docs/INSTALLATION.md#windows).
+
+**Linux:** Alizy runs on **x86_64 Linux with systemd and glibc 2.35+**: Ubuntu 22.04+,
+Debian 12+, Fedora 36+, Arch, Omarchy, Linux Mint 21+ and others.
 
 1. From the [latest release](https://github.com/jonios/alizy/releases/latest) download
    `Alizy-x86_64.AppImage`, `alizy-installer-x86_64` and `SHA256SUMS` into one folder.

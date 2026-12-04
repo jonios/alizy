@@ -27,14 +27,14 @@ pub struct Capabilities {
 
 pub const fn capabilities(p: Platform) -> Capabilities {
     match p {
-        Platform::Linux => Capabilities {
+        Platform::Linux | Platform::Windows => Capabilities {
             tunnel: true,
             kill_switch: true,
             dns_protection: true,
             family_blocking: true,
         },
         // Not implemented yet: see docs/PLATFORMS.md.
-        Platform::Windows | Platform::MacOs => Capabilities {
+        Platform::MacOs => Capabilities {
             tunnel: false,
             kill_switch: false,
             dns_protection: false,
@@ -45,7 +45,7 @@ pub const fn capabilities(p: Platform) -> Capabilities {
 
 pub type AdapterResult<T> = Result<T, String>;
 
-/// Implemented by `alizyd::linux::LinuxAdapter`. The daemon's engine is
+/// Implemented by `alizyd::linux::LinuxAdapter` and `alizyd::windows::WindowsAdapter`. The daemon's engine is
 /// generic over this trait so each OS plugs in its native mechanism.
 #[allow(async_fn_in_trait)]
 pub trait PlatformAdapter: Send + Sync {
@@ -59,4 +59,17 @@ pub trait PlatformAdapter: Send + Sync {
     /// Restore DNS and remove the interface and its routing rules. Drivers
     /// stop their own processes before this runs.
     async fn tunnel_down(&self, iface: &str) -> AdapterResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_windows() {
+        let c = capabilities(Platform::Windows);
+        assert!(c.tunnel && c.kill_switch && c.dns_protection && c.family_blocking);
+        let m = capabilities(Platform::MacOs);
+        assert!(!m.tunnel && !m.kill_switch, "macOS is still not implemented");
+    }
 }

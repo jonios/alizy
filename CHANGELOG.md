@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Windows.** Alizy now runs on Windows 10 (2004+) and Windows 11, x86_64, with the
+  same features as on Linux: WireGuard (WireGuardNT) and SSH tunnels, a Windows
+  Filtering Platform kill switch that also covers WSL2 (NAT) and Mobile Hotspot
+  traffic, IPv4/IPv6 controls, DNS leak protection, split tunnelling by IP and domain,
+  proxy mode and LAN sharing. One installer (`Alizy_<version>_x64-setup.exe`) installs
+  the app and the `alizyd` service; upgrades keep the kill switch, uninstalling removes
+  every filter and route. See [docs/INSTALLATION.md](docs/INSTALLATION.md#windows).
+
+### Fixed
+- The LAN-proxy password salt and the daemon's DNS query IDs now come from the OS
+  random number generator on every platform.
+
 ## 0.3.0
 
 ### New

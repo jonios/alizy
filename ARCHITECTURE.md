@@ -33,13 +33,25 @@ crates. Protocols plug in as drivers behind one connection lifecycle; see
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+### Windows
+
+The same two-process split, with Windows mechanisms behind the same seams
+(`PlatformAdapter`/`Backend`, `WgOps`, `SshOps`): `alizyd.exe` is a LocalSystem
+service reached over `\\.\pipe\alizyd` (DACL: SYSTEM, Administrators, `Alizy Users`);
+`alizyd::windows` implements WFP (`wfp.rs`, filters planned by `alizy_core::wfp`), IP
+Helper routes/DNS/notifications (`route.rs`, `dns.rs`, `netmon.rs`, `iface.rs`),
+WireGuardNT (`wireguard.rs`, buffers in `wgnt.rs`), SSH children under a restricted
+token (`ssh.rs`, `token.rs`, `askpass.rs`), Defender rules for LAN sharing
+(`defender.rs`) and the service/CLI (`service.rs`, `pipe.rs`, `accounts.rs`). See
+[docs/PLATFORMS.md](docs/PLATFORMS.md#windows).
+
 ## Crates
 
 | Crate | Purpose | Depends on Tauri? | OS-specific? |
 |---|---|---|---|
 | `crates/alizy-core` | Config parser/validator/sanitiser, key types (zeroized, redacted `Debug`), profile fingerprints, connection state machine, firewall **ruleset renderer**, routing/DNS **plans**, split-tunnel engine, DNS wire codec, system probe, IPC protocol, platform trait | no | no (probe reads Linux files) |
 | `crates/alizy-store` | SQLite schema + migrations, profile manager (import/edit/export/backup), settings/history/log repositories, OS keyring secret store with 0600-file fallback | no | no |
-| `crates/alizyd` | Privileged daemon; Linux adapter executes the plans produced by `alizy-core` | no | Linux implementation; other OSes compile to an explicit "unsupported" binary |
+| `crates/alizyd` | Privileged daemon; the Linux and Windows adapters execute the plans produced by `alizy-core` | no | Linux and Windows implementations; other OSes compile to an explicit "unsupported" binary |
 | `src-tauri` | GUI shell, tray, Tauri commands, daemon client, status poller | yes | no |
 
 Business logic (what rules to install, what routes to add, which transitions are

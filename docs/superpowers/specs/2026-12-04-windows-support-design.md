@@ -316,3 +316,18 @@ capabilities(Windows)` becomes all `true` once the adapter lands.
 - Batching strategy for large split-route sets.
 - Wintun adapter ownership between daemon and tun2socks under the restricted
   token.
+
+## Implementation notes (decided while building)
+
+* **OpenSSH is bundled** (Win32-OpenSSH in the install folder's `openssh\`), not the
+  built-in client: Windows 10 ships OpenSSH 8.1, older than the 8.4 needed for
+  `SSH_ASKPASS_REQUIRE=force`. `TunnelRules.ssh_client_ids` lets both `ssh.exe` and
+  `ssh-keyscan.exe` reach the server under the kill switch.
+* **tun2socks is MIT**, not GPL (v2.7.0). It runs with the service's token in a
+  kill-on-close job (creating the Wintun adapter needs it); ssh and ssh-keyscan run
+  under the restricted token.
+* WireGuardNT **1.1** (layout checked against its `wireguard.h`), Wintun 0.14.1.
+* The daemon's resolver takes DNS servers from the adapters on Windows (no
+  resolv.conf); salts and DNS IDs use the OS CSPRNG on every platform.
+* The installer is English-only (Tauri's NSIS translations may lack Farsi).
+

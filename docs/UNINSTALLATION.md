@@ -83,3 +83,11 @@ before uninstalling removes its key too.
 If the service came from a pacman package ([ARCH_LINUX.md](ARCH_LINUX.md)), remove it
 with `sudo pacman -R alizy alizyd`; the package's own scripts do the same network
 cleanup. The installer refuses to remove files it did not install.
+
+## Windows
+
+Use *Settings → Apps → Installed apps → Alizy → Uninstall*. The uninstaller stops and
+removes the `alizyd` service, then removes every WFP filter, route and Defender inbound
+rule Alizy owns, so the network is back to normal even if the kill switch was on.
+Recovery without the uninstaller: [INSTALLATION.md → Windows](INSTALLATION.md#updating-uninstalling-recovering).
+

@@ -7,6 +7,8 @@ GitHub Releases is the release channel. Each release has exactly these assets:
 | `Alizy-x86_64.AppImage` | `tauri build --bundles appimage` | the desktop app with its GUI libraries |
 | `alizy-installer-x86_64` | `scripts/release/build.sh` | bash installer + tar payload: `alizyd`, systemd unit, sysusers file, polkit action, icons, LICENSE |
 | `SHA256SUMS` | `scripts/release/build.sh` | SHA-256 of both files |
+| `Alizy_<version>_x64-setup.exe` | `windows-x86_64` job: `tauri build --bundles nsis` | Windows installer: the app, `alizyd.exe` (service), WireGuardNT, Wintun, tun2socks, Win32-OpenSSH, licences |
+| `SHA256SUMS-windows` | `windows-x86_64` job | SHA-256 of the Windows installer |
 
 The asset names carry no version, so `https://github.com/jonios/alizy/releases/latest/download/<asset>`
 always points at the newest release. The version is inside: `alizyd --version`, the
@@ -15,6 +17,36 @@ installer's `--help`, the app's About card, and the release tag.
 **Versions must match** across `Cargo.toml` (`[workspace.package] version`),
 `package.json` and `src-tauri/tauri.conf.json`. The build and the release workflow
 refuse to run otherwise, and the workflow also refuses a tag that isn't `v<version>`.
+
+## Windows
+
+The `windows-x86_64` job of `release.yml` runs on `windows-2022` after the Linux job
+has created the draft release, and attaches the installer to it.
+
+* **Third-party files** are listed in `scripts/release/windows/deps.json` with pinned
+  URLs and SHA-256; `scripts/release/windows/fetch-deps.ps1` refuses any mismatch. To
+  update one, change its `version`, `url` and `sha256` together (and re-check
+  `crates/alizyd/src/wgnt.rs` against the new `wireguard.h` for WireGuardNT).
+* **Signing (optional):** set the repository secrets `WINDOWS_CERT_PFX` (base64 of a
+  `.pfx` code-signing certificate) and `WINDOWS_CERT_PASSWORD`; the job then signs the
+  installer with `signtool` and an RFC 3161 timestamp. Without them the installer is
+  unsigned and SmartScreen warns.
+* **Checks:** CI's `windows` job (every push/PR) runs clippy, the tests, the privileged
+  smoke tests and both PowerShell smoke scripts (`service-smoke.ps1`,
+  `installer-smoke.ps1`) on the runner. Real-hardware checks:
+  [REAL_SYSTEM_VALIDATION.md → Windows checklist](REAL_SYSTEM_VALIDATION.md#windows-checklist).
+* **Local Windows build:** on a Windows machine with Rust 1.100.0, Node 24 and the
+  Visual Studio C++ build tools:
+
+  ```powershell
+  npm ci
+  scripts/release/windows/fetch-deps.ps1
+  cargo build --release -p alizyd
+  npx tauri build --bundles nsis
+  ```
+
+  The installer lands in `target\release\bundle\nsis\`. From Linux, only type
+  checking is possible: [WINDOWS_DEV.md](WINDOWS_DEV.md).
 
 ## Build baseline
 

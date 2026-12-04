@@ -1,5 +1,8 @@
 # Installing Alizy
 
+> **On Windows?** See [Windows](#windows) at the end of this page. The rest of the
+> page is about Linux.
+
 Alizy has two parts, and you need both:
 
 | Part | File | What it is | Runs as |
@@ -162,3 +165,53 @@ failed-upgrade rollback, uninstall with DNS restore, reinstall, purge): see
 - Updating: [UPDATING.md](UPDATING.md)
 - Removing: [UNINSTALLATION.md](UNINSTALLATION.md)
 - Problems: [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
+
+## Windows
+
+Requirements: **Windows 10 version 2004 (build 19041) or newer, or Windows 11**, x86_64.
+Everything else (WireGuardNT, Wintun, OpenSSH, tun2socks) is bundled.
+
+1. From the [latest release](https://github.com/jonios/alizy/releases/latest) download
+   `Alizy_<version>_x64-setup.exe` and `SHA256SUMS-windows`.
+2. Optionally check the download in PowerShell:
+
+   ```powershell
+   Get-FileHash .\Alizy_*_x64-setup.exe -Algorithm SHA256
+   ```
+
+   and compare the value with `SHA256SUMS-windows`.
+3. Run the installer and approve the administrator prompt. It installs the app for
+   all users and the **Alizy VPN service** (`alizyd`), which starts at once and at
+   every boot.
+4. The installer adds the account signed in at the screen to the **Alizy Users**
+   group, which may use the service. Windows applies a new group membership only to
+   new sign-ins: if Alizy says so, **sign out and back in once**.
+5. Open Alizy from the Start menu and import a profile.
+
+Other accounts on the same PC need to be added once by an administrator:
+
+```powershell
+& "$env:ProgramFiles\Alizy\alizyd.exe" --add-user "PCNAME\username"
+```
+
+Unsigned builds make SmartScreen show *Windows protected your PC*; choose
+*More info → Run anyway* only for an installer whose hash you checked.
+
+### Updating, uninstalling, recovering
+
+* **Update:** run the newer installer. The kill switch stays active while files are
+  replaced.
+* **Uninstall:** *Settings → Apps → Installed apps → Alizy → Uninstall*. This removes
+  the service and every firewall filter, route and inbound rule Alizy created.
+  Profiles stay in `%APPDATA%\io.alizy.app` and keys in Windows Credential Manager
+  until you delete them.
+* **No internet and Alizy is gone or broken:** open PowerShell **as Administrator**:
+
+  ```powershell
+  & "$env:ProgramFiles\Alizy\alizyd.exe" --remove-firewall
+  ```
+
+  If the program folder is already gone, the filters are named *Alizy* in
+  `netsh wfp show filters`; reinstalling and uninstalling Alizy removes them.
+* **Logs:** `%ProgramData%\Alizy\alizyd.log` (service) and *Logs* in the app.
+
