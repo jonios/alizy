@@ -667,6 +667,15 @@ pub fn probe() -> SystemReport {
 impl SystemReport {
     /// Replace the SSH dependency result (e.g. with the daemon's versioned
     /// check) and recompute `ssh_ready` and the findings.
+    /// Windows: record whether the signed-in account is in `Alizy Users`
+    /// (only the GUI knows; the service runs as SYSTEM) and recompute.
+    pub fn set_alizy_users(&mut self, member: Option<bool>) {
+        if let Some(w) = self.windows.as_mut() {
+            w.in_alizy_users = member;
+            self.findings = analyse(self);
+        }
+    }
+
     pub fn set_ssh_missing(&mut self, missing: Vec<Dependency>) {
         self.ssh_ready = missing.is_empty();
         self.ssh_missing = missing;
@@ -831,6 +840,24 @@ mod tests {
     #[test]
     fn all_present_no_findings() {
         assert!(analyse_windows(&win_ok()).is_empty());
+    }
+
+    #[test]
+    fn gui_fills_in_group_membership() {
+        let mut r = windows_report(WinFacts {
+            in_alizy_users: None,
+            ..win_ok()
+        });
+        assert!(r.findings.is_empty());
+        r.set_alizy_users(Some(false));
+        assert!(r
+            .findings
+            .iter()
+            .any(|f| f.severity == Severity::Blocker && f.message.contains("Alizy Users")));
+        let mut linux = windows_report(win_ok());
+        linux.windows = None;
+        linux.set_alizy_users(Some(false)); // no-op outside Windows
+        assert!(linux.windows.is_none());
     }
 
     #[test]

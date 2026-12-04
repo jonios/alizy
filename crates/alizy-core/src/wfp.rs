@@ -727,7 +727,11 @@ mod tests {
         let fs = filters(&FirewallPlan::new(&pol, Some(wg_rules())));
         let mut listen = pkt(Layer::ListenV6, "[::]:0", PROTO_TCP);
         listen.local_port = 8080;
-        assert_eq!(decide(&fs, &listen), Action::Permit, "dual-stack servers bind [::]; Linux only drops packets");
+        assert_eq!(
+            decide(&fs, &listen),
+            Action::Permit,
+            "dual-stack servers bind [::]; Linux only drops packets"
+        );
     }
 
     #[test]

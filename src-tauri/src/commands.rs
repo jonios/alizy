@@ -235,13 +235,18 @@ pub async fn app_info(st: S<'_>) -> R<AppInfo> {
 
 #[tauri::command]
 pub async fn system_report(st: S<'_>) -> R<SystemReport> {
-    match st.daemon.call(Command::GetSystemReport, Duration::from_secs(15)).await {
-        Ok(Payload::System(r)) => Ok(*r),
+    #[allow(unused_mut)]
+    let mut report = match st.daemon.call(Command::GetSystemReport, Duration::from_secs(15)).await {
+        Ok(Payload::System(r)) => *r,
         // Daemon unreachable: run the same (unprivileged) probe locally.
         _ => tokio::task::spawn_blocking(alizy_core::sysprobe::probe)
             .await
-            .map_err(e),
-    }
+            .map_err(e)?,
+    };
+    // Only this process knows the signed-in account (the service is SYSTEM).
+    #[cfg(windows)]
+    report.set_alizy_users(crate::winuser::in_alizy_users());
+    Ok(report)
 }
 
 #[tauri::command]

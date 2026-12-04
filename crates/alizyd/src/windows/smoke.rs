@@ -234,9 +234,17 @@ fn kill_switch_off_removes_boot_time_filters_too() {
     wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
     let n = wfp::owned_count().unwrap();
     wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
-    assert_eq!(wfp::owned_count().unwrap(), n, "re-applying must not pile up boot-time filters");
+    assert_eq!(
+        wfp::owned_count().unwrap(),
+        n,
+        "re-applying must not pile up boot-time filters"
+    );
     wfp::apply(&off, &wfp::TunnelIds::default()).unwrap();
-    assert_eq!(wfp::owned_count().unwrap(), 0, "kill switch off leaves no filter, boot-time ones included");
+    assert_eq!(
+        wfp::owned_count().unwrap(),
+        0,
+        "kill switch off leaves no filter, boot-time ones included"
+    );
     assert!(can_connect(), "kill switch off restores connectivity");
     wfp::apply(&on, &wfp::TunnelIds::default()).unwrap();
     wfp::remove_all().unwrap();
