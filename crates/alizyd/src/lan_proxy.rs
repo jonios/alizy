@@ -358,6 +358,12 @@ async fn pump<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>
 /// Global, non-tunnel IPv4 addresses other devices can reach us on, for the
 /// UI to show. Virtual bridges (docker, libvirt, …) are left out: nothing
 /// outside this machine can reach them.
+#[cfg(windows)]
+pub async fn addresses(iface: &str) -> Vec<IpAddr> {
+    crate::windows::iface::lan_addresses(iface)
+}
+
+#[cfg(not(windows))]
 pub async fn addresses(iface: &str) -> Vec<IpAddr> {
     let argv: Vec<String> = ["ip", "-j", "-4", "addr", "show", "scope", "global"]
         .iter()

@@ -198,3 +198,20 @@ fn restricted_child_cannot_write_system_folders() {
     assert!(target.exists(), "control: the unrestricted child writes the file");
     let _ = std::fs::remove_file(&target);
 }
+
+#[test]
+fn defender_rules_added_and_removed() {
+    use super::defender;
+    if !enabled() {
+        return;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(defender::sync(vec![(39999, 6), (39998, 6), (39998, 17)]))
+        .unwrap();
+    assert!(defender::exists());
+    rt.block_on(defender::sync(vec![])).unwrap();
+    assert!(!defender::exists(), "every Alizy rule is removed by name");
+}

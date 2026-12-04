@@ -10,6 +10,7 @@
 //! again once the interface is up (with tunnel permits) and once it is gone.
 
 pub mod askpass;
+pub mod defender;
 pub mod dns;
 pub mod iface;
 pub mod netmon;
@@ -198,6 +199,13 @@ impl Backend for WindowsAdapter {
 
     async fn route_probe(&self, ip: IpAddr, _in_plan: bool, _has_direct: bool) -> (Option<bool>, Option<String>) {
         (None, iface::best_route_text(ip))
+    }
+
+    async fn lan_firewall(&self, ports: &[(u16, u8)]) -> Vec<String> {
+        match defender::sync(ports.to_vec()).await {
+            Ok(()) => Vec::new(),
+            Err(e) => vec![e],
+        }
     }
 
     async fn network_changed(&self) {

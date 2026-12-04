@@ -55,6 +55,12 @@ pub trait Backend: PlatformAdapter {
     /// The physical network changed (Windows: move endpoint and bypass
     /// routes to the new uplink). Linux policy routing needs nothing.
     async fn network_changed(&self) {}
+    /// Open the OS firewall's inbound path for the LAN proxy's listening
+    /// (port, IP protocol) pairs, closing any others it opened before
+    /// (Windows: scoped Defender rules). Returns the errors.
+    async fn lan_firewall(&self, _ports: &[(u16, u8)]) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The tunnel that is up (or being brought up).
@@ -970,6 +976,18 @@ impl<A: Backend> Engine<A> {
         } else if was_http || was_socks {
             self.events.push(Lvl::Info, Cat::Network, "LAN proxy stopped.");
         }
+        let mut open = Vec::new();
+        if status.listening {
+            open.push((cfg.port, alizy_core::wfp::PROTO_TCP));
+        }
+        if status.socks_listening {
+            open.push((cfg.socks_port, alizy_core::wfp::PROTO_TCP));
+            open.push((cfg.socks_port, alizy_core::wfp::PROTO_UDP));
+        }
+        for e in self.adapter.lan_firewall(&open).await {
+            self.events
+                .push(Lvl::Warn, Cat::Network, format!("LAN proxy firewall rule: {e}"));
+        }
         inner.lan = status;
     }
 
@@ -1664,6 +1682,8 @@ mod tests {
         dns: Option<DnsPlan>,
         /// Recording driver: `exited` reports this once.
         rec_exit: Option<String>,
+        /// Every `lan_firewall` call: the (port, protocol) pairs opened.
+        lan_fw: Vec<Vec<(u16, u8)>>,
     }
 
     /// Shared fake OS: the platform adapter and every driver's ops record here.
@@ -1724,6 +1744,10 @@ mod tests {
             self.0.with(|s| s.up.is_some())
         }
         async fn set_split_rule(&self, _want: bool) -> Vec<String> {
+            Vec::new()
+        }
+        async fn lan_firewall(&self, ports: &[(u16, u8)]) -> Vec<String> {
+            self.0.with(|s| s.lan_fw.push(ports.to_vec()));
             Vec::new()
         }
         async fn route_probe(
@@ -2380,6 +2404,27 @@ mod tests {
         t.fake().with(|s| s.missing = vec![Dependency::OpenSsh]);
         let r = t.engine.system_report().await.unwrap();
         assert_eq!(r.ssh_ready, r.ssh_missing.is_empty());
+    }
+
+    #[tokio::test]
+    async fn lan_proxy_enable_calls_lan_firewall() {
+        let t = engine(false).await;
+        let (port, socks_port) = two_free_ports();
+        let cfg = |enabled| LanProxyConfig {
+            enabled,
+            port,
+            socks_port,
+            auth: None,
+        };
+        t.engine.set_lan_proxy(cfg(true)).await.unwrap();
+        let tcp = alizy_core::wfp::PROTO_TCP;
+        let udp = alizy_core::wfp::PROTO_UDP;
+        let opened = t.fake().with(|s| s.lan_fw.last().cloned()).unwrap();
+        assert!(opened.contains(&(port, tcp)), "{opened:?}");
+        assert!(opened.contains(&(socks_port, tcp)), "{opened:?}");
+        assert!(opened.contains(&(socks_port, udp)), "SOCKS5 UDP relay: {opened:?}");
+        t.engine.set_lan_proxy(cfg(false)).await.unwrap();
+        assert_eq!(t.fake().with(|s| s.lan_fw.last().cloned()), Some(vec![]));
     }
 
     #[tokio::test]

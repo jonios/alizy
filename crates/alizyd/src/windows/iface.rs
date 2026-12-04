@@ -180,3 +180,36 @@ pub fn best_route_text(dst: IpAddr) -> Option<String> {
 }
 
 pub const ANY_FAMILY: ADDRESS_FAMILY = AF_UNSPEC;
+
+/// IPv4 addresses other devices on the LAN can reach this machine on: up,
+/// non-loopback, non-link-local, not Alizy's tunnel and not a virtual switch
+/// (Hyper-V / WSL `vEthernet`).
+pub fn lan_addresses(own_iface: &str) -> Vec<IpAddr> {
+    let own = luid_by_alias(own_iface);
+    let mut t: *mut MIB_UNICASTIPADDRESS_TABLE = std::ptr::null_mut();
+    if unsafe { GetUnicastIpAddressTable(AF_INET, &mut t) } != NO_ERROR || t.is_null() {
+        return Vec::new();
+    }
+    let rows = unsafe { std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize).to_vec() };
+    unsafe { FreeMibTable(t as *const _) };
+    let mut out: Vec<IpAddr> = rows
+        .iter()
+        .filter(|r| Some(unsafe { r.InterfaceLuid.Value }) != own)
+        .filter(|r| {
+            let mut ifr = MIB_IF_ROW2 {
+                InterfaceLuid: r.InterfaceLuid,
+                ..Default::default()
+            };
+            (unsafe { GetIfEntry2(&mut ifr) }) == NO_ERROR
+                && ifr.OperStatus == windows::Win32::NetworkManagement::Ndis::IfOperStatusUp
+                && !String::from_utf16_lossy(&ifr.Alias)
+                    .trim_end_matches('\0')
+                    .starts_with("vEthernet")
+        })
+        .filter_map(|r| ip_of(&r.Address))
+        .filter(|ip| !ip.is_loopback() && !matches!(ip, IpAddr::V4(v) if v.is_link_local()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
