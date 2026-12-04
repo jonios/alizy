@@ -24,7 +24,6 @@ pub const IFACE_SIZE: usize = 80;
 pub const PEER_SIZE: usize = 136;
 pub const ALLOWED_IP_SIZE: usize = 24;
 
-pub const IFACE_HAS_PUBLIC_KEY: u32 = 1 << 0;
 pub const IFACE_HAS_PRIVATE_KEY: u32 = 1 << 1;
 pub const IFACE_HAS_LISTEN_PORT: u32 = 1 << 2;
 pub const IFACE_REPLACE_PEERS: u32 = 1 << 3;
