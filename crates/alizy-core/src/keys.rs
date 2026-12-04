@@ -86,6 +86,11 @@ impl SecretKey {
     pub fn expose_base64(&self) -> Zeroizing<String> {
         Zeroizing::new(B64.encode(*self.0))
     }
+    /// Explicitly expose the raw key bytes (WireGuardNT takes binary keys).
+    /// Callers must not log them and must zeroize any copy.
+    pub fn expose_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
     /// Derive the X25519 public key (only meaningful for interface private keys).
     pub fn public_key(&self) -> PublicKey {
         let secret = x25519_dalek::StaticSecret::from(*self.0);

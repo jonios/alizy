@@ -14,6 +14,7 @@ pub mod iface;
 pub mod netmon;
 pub mod route;
 pub mod wfp;
+pub mod wireguard;
 
 #[cfg(test)]
 mod smoke;
@@ -202,12 +203,5 @@ impl Backend for WindowsAdapter {
         if !errors.is_empty() {
             tracing::warn!("routes after network change: {}", errors.join("; "));
         }
-    }
-}
-
-/// WireGuardNT adapter removal (implemented with the driver ops).
-mod wireguard {
-    pub fn remove(_iface: &str) -> Result<(), String> {
-        Ok(())
     }
 }

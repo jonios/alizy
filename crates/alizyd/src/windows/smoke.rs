@@ -120,3 +120,40 @@ fn routes_added_and_removed() {
     let _again = route::Owned::recover(&dir);
     assert!(!present());
 }
+
+#[test]
+fn wireguardnt_adapter_lifecycle() {
+    use super::{iface, wireguard};
+    use crate::driver::wireguard::WgOps;
+    if !enabled() {
+        return;
+    }
+    let dll = std::env::var("ALIZY_WIREGUARD_DLL").expect("ALIZY_WIREGUARD_DLL points at wireguard.dll");
+    let wg = wireguard::WinWg::load_from(std::path::Path::new(&dll)).unwrap();
+    let text = "[Interface]\nPrivateKey = dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=\nAddress = 10.66.0.2/32\n\n[Peer]\nPublicKey = 3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=\nAllowedIPs = 10.66.0.0/24\nEndpoint = 192.0.2.10:51820\n";
+    let cfg = alizy_core::config::parse(text).unwrap().config;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        wg.create("AlizySmoke", &cfg, &[Some("192.0.2.10:51820".parse().unwrap())])
+            .await
+            .unwrap();
+        assert!(iface::luid_by_alias("AlizySmoke").is_some());
+        assert_eq!(wireguard::luid("AlizySmoke"), iface::luid_by_alias("AlizySmoke"));
+        let s = wg.stats("AlizySmoke").await.unwrap().unwrap();
+        assert_eq!(s.endpoint, Some("192.0.2.10:51820".parse().unwrap()));
+        wg.set_endpoint(
+            "AlizySmoke",
+            "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
+            "192.0.2.11:51820".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        let s = wg.stats("AlizySmoke").await.unwrap().unwrap();
+        assert_eq!(s.endpoint, Some("192.0.2.11:51820".parse().unwrap()));
+        wireguard::remove("AlizySmoke").unwrap();
+        assert!(iface::luid_by_alias("AlizySmoke").is_none());
+    });
+}
