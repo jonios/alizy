@@ -1580,10 +1580,9 @@ impl<A: Backend> Engine<A> {
 /// 16 random bytes for a credential verifier.
 fn salt() -> [u8; 16] {
     let mut b = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut b);
-    }
+    // The OS CSPRNG (getrandom(2) on Linux, BCryptGenRandom on Windows). A
+    // failure here is not survivable: never hand out a predictable salt.
+    getrandom::fill(&mut b).expect("OS random number generator unavailable");
     b
 }
 
@@ -2404,6 +2403,13 @@ mod tests {
         t.fake().with(|s| s.missing = vec![Dependency::OpenSsh]);
         let r = t.engine.system_report().await.unwrap();
         assert_eq!(r.ssh_ready, r.ssh_missing.is_empty());
+    }
+
+    #[test]
+    fn salts_are_random() {
+        let (a, b) = (super::salt(), super::salt());
+        assert_ne!(a, b);
+        assert_ne!(a, [0u8; 16]);
     }
 
     #[tokio::test]

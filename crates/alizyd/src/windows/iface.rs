@@ -213,3 +213,60 @@ pub fn lan_addresses(own_iface: &str) -> Vec<IpAddr> {
     out.dedup();
     out
 }
+
+/// DNS servers of the interfaces that are up, ordered by IPv4 interface
+/// metric (what Windows tries first), without the IPv6 site-local
+/// placeholders (`fec0:0:0:ffff::1..3`) Windows lists when none are set.
+pub fn dns_servers() -> Vec<IpAddr> {
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    let mut size = 16 * 1024u32;
+    let mut buf: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        buf = vec![0u64; size as usize / 8 + 1];
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_UNSPEC.0),
+                flags,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                &mut size,
+            )
+        };
+        match rc {
+            0 => break,
+            111 => continue, // ERROR_BUFFER_OVERFLOW: `size` now holds the need
+            _ => return Vec::new(),
+        }
+    }
+    let mut found: Vec<(u32, IpAddr)> = Vec::new();
+    let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    while !a.is_null() {
+        let ad = unsafe { &*a };
+        if ad.OperStatus == IfOperStatusUp {
+            let mut d = ad.FirstDnsServerAddress;
+            while !d.is_null() {
+                let ds = unsafe { &*d };
+                let sa = ds.Address.lpSockaddr as *const SOCKADDR_INET;
+                if !sa.is_null() {
+                    if let Some(ip) = ip_of(unsafe { &*sa }) {
+                        let placeholder = matches!(ip, IpAddr::V6(v) if v.segments()[..4] == [0xfec0, 0, 0, 0xffff]);
+                        if !placeholder && !ip.is_unspecified() {
+                            found.push((ad.Ipv4Metric, ip));
+                        }
+                    }
+                }
+                d = ds.Next;
+            }
+        }
+        a = ad.Next;
+    }
+    found.sort_by_key(|(m, _)| *m);
+    let mut out: Vec<IpAddr> = Vec::new();
+    for (_, ip) in found {
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    out
+}

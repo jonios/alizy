@@ -7,7 +7,9 @@
 //! failure; keeps expired addresses for a grace period so live connections are
 //! not cut by a transient DNS failure; never re-resolves before expiry.
 
-use alizy_core::dnswire::{build_query, nameservers, parse_response, Answer, WireError, TYPE_A, TYPE_AAAA};
+#[cfg(not(windows))]
+use alizy_core::dnswire::nameservers;
+use alizy_core::dnswire::{build_query, parse_response, Answer, WireError, TYPE_A, TYPE_AAAA};
 use alizy_core::ipc::{DomainStatus, ResolvedIp};
 use alizy_core::split::{DomainMatch, ResolvedAddr, Rule, Target};
 use serde::{Deserialize, Serialize};
@@ -202,17 +204,27 @@ impl Resolver {
         }
     }
 
+    #[cfg(not(windows))]
     fn servers(&self) -> Vec<IpAddr> {
         std::fs::read_to_string(&self.resolv_conf)
             .map(|t| nameservers(&t))
             .unwrap_or_default()
     }
 
+    /// Windows has no resolv.conf: the DNS servers of the interfaces that are
+    /// up, in the order Windows prefers them (interface metric), so the
+    /// tunnel's resolvers come first while it is up.
+    #[cfg(windows)]
+    fn servers(&self) -> Vec<IpAddr> {
+        let _ = &self.resolv_conf;
+        crate::windows::iface::dns_servers()
+    }
+
     /// Resolve A and AAAA for `name`. Error only if *both* families failed.
     pub async fn resolve(&self, name: &str) -> Result<(Answer, Answer), String> {
         let servers = self.servers();
         if servers.is_empty() {
-            return Err("no nameserver configured in resolv.conf".into());
+            return Err("no DNS server is configured".into());
         }
         let both = async {
             tokio::join!(
@@ -243,10 +255,7 @@ impl Resolver {
 
 fn random_id() -> u16 {
     let mut b = [0u8; 2];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut b);
-    }
+    getrandom::fill(&mut b).expect("OS random number generator unavailable");
     u16::from_ne_bytes(b)
 }
 

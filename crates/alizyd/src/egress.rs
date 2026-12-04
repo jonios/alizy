@@ -290,10 +290,7 @@ async fn dns_tcp(server: SocketAddr, mark: u32, name: &str, qtype: u16) -> io::R
 
 fn rand_id() -> u16 {
     let mut b = [0u8; 2];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut b);
-    }
+    getrandom::fill(&mut b).expect("OS random number generator unavailable");
     u16::from_ne_bytes(b)
 }
 
