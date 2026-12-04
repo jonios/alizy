@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "shortDescription": "Secure WireGuard and SSH VPN client with a real kill switch",
+    "longDescription": "Alizy is a WireGuard and SSH VPN client with a Windows Filtering Platform kill switch, IPv4/IPv6 controls, DNS leak protection, split tunnelling, proxy mode and LAN sharing. The installer also installs the privileged Alizy VPN service (alizyd).",
+    "resources": {
+      "../target/release/alizyd.exe": "alizyd.exe",
+      "windows/deps/wireguard.dll": "wireguard.dll",
+      "windows/deps/wintun.dll": "wintun.dll",
+      "windows/deps/tun2socks.exe": "tun2socks.exe",
+      "windows/deps/openssh/": "openssh/",
+      "windows/deps/licenses/": "licenses/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/installer.nsh"
+      }
+    }
+  }
+}

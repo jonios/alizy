@@ -11,7 +11,9 @@
 //!   (28 B) @76, TxBytes u64 @104, RxBytes u64 @112, LastHandshake u64 @120
 //!   (FILETIME), AllowedIPsCount u32 @128.
 //! * `WIREGUARD_ALLOWED_IP` (24 B): Address [16] @0, AddressFamily u16 @16,
-//!   Cidr u8 @18.
+//!   Cidr u8 @18, Flags u32 @20 (0 = add; WireGuardNT 1.x).
+//!
+//! Checked against `wireguard.h` of WireGuardNT 1.1.
 
 use alizy_core::config::WgConfig;
 use alizy_core::ipc::TunnelStats;

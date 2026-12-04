@@ -1,0 +1,59 @@
+{
+  "_comment": "Third-party files bundled into the Windows installer. fetch-deps.ps1 downloads each url, refuses it unless the SHA-256 matches, and copies the listed archive entries to src-tauri/windows/deps/. Update a version by changing url and sha256 together.",
+  "deps": [
+    {
+      "name": "wireguard-nt",
+      "version": "1.1",
+      "license": "WireGuard LLC Prebuilt Binaries License: redistribution allowed alongside software that uses it only via wireguard.h",
+      "url": "https://download.wireguard.com/wireguard-nt/wireguard-nt-1.1.zip",
+      "sha256": "dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc6658f9038dace",
+      "files": {
+        "wireguard-nt/bin/amd64/wireguard.dll": "wireguard.dll",
+        "wireguard-nt/LICENSE.txt": "licenses/wireguard-nt.txt"
+      }
+    },
+    {
+      "name": "wintun",
+      "version": "0.14.1",
+      "license": "WireGuard LLC Prebuilt Binaries License: redistribution allowed alongside software that uses it only via wintun.h",
+      "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+      "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
+      "files": {
+        "wintun/bin/amd64/wintun.dll": "wintun.dll",
+        "wintun/LICENSE.txt": "licenses/wintun.txt"
+      }
+    },
+    {
+      "name": "tun2socks",
+      "version": "v2.7.0",
+      "license": "MIT",
+      "url": "https://github.com/xjasonlyu/tun2socks/releases/download/v2.7.0/tun2socks-windows-amd64.zip",
+      "sha256": "c5d46e9452f6c9cc7c15ab9158d6d6a0169ceecd6bca019ce476b49337d2be43",
+      "files": {
+        "tun2socks-windows-amd64.exe": "tun2socks.exe"
+      }
+    },
+    {
+      "name": "tun2socks-license",
+      "version": "v2.7.0",
+      "license": "MIT",
+      "url": "https://raw.githubusercontent.com/xjasonlyu/tun2socks/v2.7.0/LICENSE",
+      "sha256": "796abbf6d0258a01321f88f72c1d712417acdd75342510f0796f7c567b6f05e5",
+      "raw": "licenses/tun2socks.txt"
+    },
+    {
+      "name": "win32-openssh",
+      "version": "10.4.0.0p1-Preview",
+      "license": "OpenSSH licence (BSD-style), see LICENSE.txt",
+      "url": "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip",
+      "sha256": "b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957",
+      "files": {
+        "OpenSSH-Win64/ssh.exe": "openssh/ssh.exe",
+        "OpenSSH-Win64/ssh-keyscan.exe": "openssh/ssh-keyscan.exe",
+        "OpenSSH-Win64/libcrypto.dll": "openssh/libcrypto.dll",
+        "OpenSSH-Win64/LICENSE.txt": "licenses/openssh.txt",
+        "OpenSSH-Win64/NOTICE.txt": "licenses/openssh-notice.txt"
+      }
+    }
+  ]
+}

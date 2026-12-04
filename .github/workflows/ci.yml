@@ -60,5 +60,24 @@ jobs:
           node-version: "24.22.3"
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: cargo clippy --locked -p alizy-core -p alizy-store -p alizy --all-targets -- -D warnings
-      - run: cargo test --locked -p alizy-core -p alizy-store
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: Bundled dependencies (pinned SHA-256)
+        run: scripts/release/windows/fetch-deps.ps1
+      - name: Build alizyd
+        run: |
+          cargo build --locked --release -p alizyd
+          Copy-Item src-tauri/windows/deps/* target/release/ -Recurse -Force
+      # The runner is a throwaway administrator VM: these change its firewall,
+      # routes, adapters and services and clean up after themselves.
+      - name: Privileged smoke tests (WFP, routes, WireGuardNT, Defender, restricted token)
+        env:
+          ALIZY_WINDOWS_SMOKE: "1"
+          ALIZY_WIREGUARD_DLL: ${{ github.workspace }}\src-tauri\windows\deps\wireguard.dll
+        run: cargo test --locked -p alizyd smoke -- --test-threads=1
+      - name: Service smoke test
+        run: scripts/release/windows/service-smoke.ps1 -Exe target/release/alizyd.exe
+      - name: Installer
+        run: npx tauri build --bundles nsis
+      - name: Installer smoke test (install, upgrade keeps the kill switch, uninstall)
+        run: scripts/release/windows/installer-smoke.ps1 -Installer (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName

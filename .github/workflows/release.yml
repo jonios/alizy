@@ -89,3 +89,72 @@ jobs:
           else
             gh release create "$TAG" --draft --verify-tag --title "Alizy ${TAG#v}" --notes-file "$notes" dist-release/*
           fi
+
+  windows-x86_64:
+    needs: linux-x86_64
+    runs-on: windows-2022
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      HAS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+      RUST_VERSION: "1.100.0"
+      NODE_VERSION: "24.22.3"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rust ${{ env.RUST_VERSION }}
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - run: npm ci --no-audit --no-fund
+      - name: Bundled dependencies (pinned SHA-256)
+        run: scripts/release/windows/fetch-deps.ps1
+      - name: Build
+        run: |
+          cargo test --locked --workspace
+          cargo build --locked --release -p alizyd
+          npx tauri build --bundles nsis
+
+      # Optional Authenticode signing: set WINDOWS_CERT_PFX (base64 .pfx) and
+      # WINDOWS_CERT_PASSWORD. Unsigned installers work but SmartScreen warns.
+      - name: Sign installer
+        if: env.HAS_CERT == 'true'
+        env:
+          CERT: ${{ secrets.WINDOWS_CERT_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          foreach ($f in Get-ChildItem target/release/bundle/nsis/*-setup.exe) {
+            & $signtool.FullName sign /f $pfx /p $env:CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $f.FullName
+            if ($LASTEXITCODE) { throw "signing failed" }
+          }
+          Remove-Item $pfx
+
+      - name: Assemble
+        run: |
+          New-Item -ItemType Directory -Force dist-release | Out-Null
+          Copy-Item target/release/bundle/nsis/*-setup.exe dist-release/
+          Get-ChildItem dist-release/*.exe | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii dist-release/SHA256SUMS-windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alizy-${{ env.TAG }}-windows-x86_64
+          path: dist-release/*
+          if-no-files-found: error
+
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload $env:TAG (Get-ChildItem dist-release/*).FullName --clobber
+

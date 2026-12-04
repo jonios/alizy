@@ -74,10 +74,11 @@ unsafe extern "system" fn log(level: i32, _ts: u64, msg: *const u16) {
     }
     let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(msg, n) });
     let text = alizy_core::redact_keys(&text);
+    // WIREGUARD_LOG_INFO = 0, WIREGUARD_LOG_WARN = 1, WIREGUARD_LOG_ERR = 2.
     match level {
-        2 => tracing::warn!("wireguard: {text}"),
-        1 => tracing::info!("wireguard: {text}"),
-        _ => tracing::debug!("wireguard: {text}"),
+        2 => tracing::error!("wireguard: {text}"),
+        1 => tracing::warn!("wireguard: {text}"),
+        _ => tracing::info!("wireguard: {text}"),
     }
 }
 

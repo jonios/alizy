@@ -411,6 +411,8 @@ pub fn openssh_version_ok(ssh_v_output: &str) -> bool {
     let Some(rest) = ssh_v_output.trim_start().strip_prefix("OpenSSH_") else {
         return false;
     };
+    // Win32-OpenSSH: `OpenSSH_for_Windows_10.4p1`.
+    let rest = rest.strip_prefix("for_Windows_").unwrap_or(rest);
     let mut parts = rest.splitn(2, '.');
     let major: u32 = match parts.next().and_then(|m| m.parse().ok()) {
         Some(m) => m,
@@ -1019,6 +1021,9 @@ mod tests {
 
     #[test]
     fn openssh_version_parse() {
+        assert!(openssh_version_ok("OpenSSH_for_Windows_10.4p1, LibreSSL 3.9.2"));
+        assert!(openssh_version_ok("OpenSSH_for_Windows_9.8p2 Win32-OpenSSH-GitHub"));
+        assert!(!openssh_version_ok("OpenSSH_for_Windows_8.1p1, LibreSSL 3.0.2"));
         assert!(openssh_version_ok("OpenSSH_10.6p2, OpenSSL 3.0"));
         assert!(openssh_version_ok("OpenSSH_8.4p1"));
         assert!(openssh_version_ok("OpenSSH_9.0p1 Debian"));

@@ -25,3 +25,5 @@ src-tauri/gen
 /opencode/
 # release build output
 /dist-release/
+# Windows bundle inputs fetched by scripts/release/windows/fetch-deps.ps1
+/src-tauri/windows/deps/

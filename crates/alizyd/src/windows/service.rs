@@ -7,7 +7,9 @@
 //! alizyd --install-service      register (or update) and configure the service
 //! alizyd --uninstall-service    stop and delete the service
 //! alizyd --remove-firewall      remove every WFP filter, route and Defender rule Alizy owns
+//! alizyd --stop-service         stop the service and wait (upgrades; protection stays)
 //! alizyd --add-user ACCOUNT     add DOMAIN\user to the Alizy Users group
+//! alizyd --add-console-user     add the account signed in at the console
 //! alizyd --console-user         print the account signed in at the console
 //! alizyd --probe | --check | --version
 //! ```
@@ -43,8 +45,9 @@ pub const IFACE: &str = "Alizy";
 /// LocalSystem and Administrators only.
 const STATE_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
-const USAGE: &str = "usage: alizyd --service | --console | --install-service | --uninstall-service
-              | --remove-firewall | --add-user ACCOUNT | --console-user | --probe | --check | --version";
+const USAGE: &str = "usage: alizyd --service | --console | --install-service | --uninstall-service | --stop-service
+              | --remove-firewall | --add-user ACCOUNT | --add-console-user | --console-user
+              | --probe | --check | --version";
 
 pub fn state_dir() -> PathBuf {
     let base = std::env::var_os("ProgramData").unwrap_or_else(|| OsString::from(r"C:\ProgramData"));
@@ -245,7 +248,8 @@ fn install() -> anyhow::Result<()> {
         account_name: None, // LocalSystem
         account_password: None,
     };
-    let access = ServiceAccess::QUERY_STATUS | ServiceAccess::CHANGE_CONFIG | ServiceAccess::START;
+    let access =
+        ServiceAccess::QUERY_STATUS | ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::STOP;
     let svc = match mgr.open_service(SERVICE_NAME, access) {
         // Upgrade: keep the service (and the kill switch it protects), refresh its config.
         Ok(s) => {
@@ -266,8 +270,35 @@ fn install() -> anyhow::Result<()> {
         actions: Some(vec![restart.clone(), restart.clone(), restart]),
     })?;
     svc.set_failure_actions_on_non_crash_failures(true)?;
-    println!("Service {SERVICE_NAME} installed.");
+    // (Re)start so an upgraded binary takes over at once.
+    stop_and_wait(&svc)?;
+    svc.start::<&str>(&[])?;
+    println!("Service {SERVICE_NAME} installed and started.");
     Ok(())
+}
+
+fn stop_and_wait(svc: &windows_service::service::Service) -> anyhow::Result<()> {
+    if svc.query_status()?.current_state != ServiceState::Stopped {
+        let _ = svc.stop();
+        for _ in 0..75 {
+            if svc.query_status()?.current_state == ServiceState::Stopped {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        bail!("the {SERVICE_NAME} service did not stop within 15 seconds");
+    }
+    Ok(())
+}
+
+/// Stop the service and wait (the installer, before replacing files). The
+/// kill switch's persistent filters stay in place meanwhile.
+fn stop_service() -> anyhow::Result<()> {
+    let mgr = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    match mgr.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS | ServiceAccess::STOP) {
+        Ok(svc) => stop_and_wait(&svc),
+        Err(_) => Ok(()),
+    }
 }
 
 fn uninstall() -> anyhow::Result<()> {
@@ -282,15 +313,7 @@ fn uninstall() -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    if svc.query_status()?.current_state != ServiceState::Stopped {
-        let _ = svc.stop();
-        for _ in 0..50 {
-            if svc.query_status()?.current_state == ServiceState::Stopped {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    }
+    stop_and_wait(&svc)?;
     svc.delete()?;
     println!("Service {SERVICE_NAME} removed.");
     Ok(())
@@ -376,6 +399,16 @@ pub fn main() {
         ["--install-service"] => report(install()),
         ["--uninstall-service"] => report(uninstall()),
         ["--remove-firewall"] => report(remove_everything()),
+        ["--stop-service"] => report(stop_service()),
+        ["--add-console-user"] => match accounts::console_user() {
+            Some(u) => report(accounts::add_member(&u).map_err(|e| anyhow!(e)).map(|()| {
+                println!("{u} added to {}.", accounts::GROUP);
+            })),
+            None => {
+                eprintln!("alizyd: nobody is signed in at the console; use --add-user ACCOUNT");
+                1
+            }
+        },
         ["--add-user", account] => report(accounts::add_member(account).map_err(|e| anyhow!(e)).map(|()| {
             println!(
                 "{account} added to {}. It takes effect after signing out and back in.",
