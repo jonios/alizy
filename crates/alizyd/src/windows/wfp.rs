@@ -46,8 +46,12 @@ pub struct TunnelIds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub tag: String,
+    /// Ids of the main (non-boot-time) filters, for [`verify`].
     pub filter_ids: Vec<u64>,
     pub tunnel: TunnelIds,
+    /// Every installed filter by content key, so the next apply only changes
+    /// what differs (split lists can hold thousands of ranges).
+    pub keys: std::collections::BTreeMap<String, u64>,
 }
 
 fn check(rc: u32, what: &str) -> Result<(), String> {
@@ -573,16 +577,30 @@ fn add_one(
     Ok(id)
 }
 
-/// Translate and add `filters`. A block that cannot be expressed is an error
-/// (never silently weaker); a permit that cannot is dropped (stricter).
-fn add_all(e: &Engine, filters: &[Filter], t: &TunnelIds, flags: FWPM_FILTER_FLAGS) -> Result<Vec<u64>, String> {
-    let mut ids = Vec::new();
+/// One WFP filter to install: its content key and conditions.
+struct Want<'f> {
+    key: String,
+    filter: &'f Filter,
+    conds: Vec<FWPM_FILTER_CONDITION0>,
+}
+
+/// Translate `filters` into WFP filters keyed by content. A block that
+/// cannot be expressed is an error (never silently weaker); a permit that
+/// cannot is dropped (stricter). `arena` must outlive the adds.
+fn plan_wants<'f>(
+    filters: &'f [Filter],
+    t: &TunnelIds,
+    flags: FWPM_FILTER_FLAGS,
+    arena: &mut Vec<Arena>,
+) -> Result<Vec<Want<'f>>, String> {
+    let mut out = Vec::new();
     for f in filters {
-        let mut arena = Arena::default();
-        match build(f, t, &mut arena)? {
+        let mut a = Arena::default();
+        match build(f, t, &mut a)? {
             Built::Conds(lists) => {
-                for conds in lists {
-                    ids.push(add_one(e, f, conds, flags)?);
+                for (alt, conds) in lists.into_iter().enumerate() {
+                    let key = format!("{:x}|{f:?}|{alt}|{:?}|{:?}", flags.0, t.luid, t.addrs);
+                    out.push(Want { key, filter: f, conds });
                 }
             }
             Built::Skip(why) => {
@@ -592,8 +610,27 @@ fn add_all(e: &Engine, filters: &[Filter], t: &TunnelIds, flags: FWPM_FILTER_FLA
                 tracing::debug!(filter = f.name, "skipped: {why}");
             }
         }
+        arena.push(a);
     }
-    Ok(ids)
+    Ok(out)
+}
+
+/// Add the wants that `keep` does not already cover; returns key → id.
+fn add_wants(
+    e: &Engine,
+    wants: Vec<Want<'_>>,
+    flags: FWPM_FILTER_FLAGS,
+    keep: &std::collections::BTreeMap<String, u64>,
+) -> Result<Vec<(String, u64)>, String> {
+    let mut out = Vec::new();
+    for w in wants {
+        let id = match keep.get(&w.key) {
+            Some(id) => *id,
+            None => add_one(e, w.filter, w.conds, flags)?,
+        };
+        out.push((w.key, id));
+    }
+    Ok(out)
 }
 
 /// Blocks whose skip cannot open anything: the SSH UDP block at the forward
@@ -603,49 +640,83 @@ fn is_benign_block_skip(f: &Filter, why: &str) -> bool {
     f.name == "ssh-udp" || f.name == "proxy-guard" || why == "tunnel interface not up"
 }
 
-/// Replace Alizy's filters with those for `plan`, atomically.
+/// Replace Alizy's filters with those for `plan`, atomically (tests).
+#[cfg(test)]
 pub fn apply(plan: &FirewallPlan, t: &TunnelIds) -> Result<Snapshot, String> {
+    apply_diff(plan, t, None)
+}
+
+/// Like [`apply`], but filters that `prev` installed and that are still
+/// wanted (same content) stay in place; only the difference is deleted and
+/// added, still in one transaction. Anything in Alizy's sublayer that
+/// `prev` does not account for (e.g. after a restart) is replaced.
+pub fn apply_diff(plan: &FirewallPlan, t: &TunnelIds, prev: Option<&Snapshot>) -> Result<Snapshot, String> {
+    use std::collections::{BTreeMap, BTreeSet};
     let planned = wfp::filters(plan);
+    let boot = if plan.kill_switch {
+        wfp::boot_filters()
+    } else {
+        Vec::new()
+    };
     let flags = if plan.kill_switch {
         FWPM_FILTER_FLAG_PERSISTENT
     } else {
         FWPM_FILTER_FLAG_NONE
     };
+    let mut arena = Vec::new();
+    let wants = plan_wants(&planned, t, flags, &mut arena)?;
+    let mut boot_arena = Vec::new();
+    // Boot-time filters may be refused by WFP; that never fails the apply.
+    let boot_wants = match plan_wants(&boot, &TunnelIds::default(), FWPM_FILTER_FLAG_BOOTTIME, &mut boot_arena) {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!("boot-time filters not planned: {e}");
+            Vec::new()
+        }
+    };
+
     let e = Engine::open()?;
     let txn = Txn::begin(&e)?;
     ensure_objects(&e)?;
-    let old = owned_filter_ids(&e)?;
-    delete_ids(&e, &old)?;
-    let ids = add_all(&e, &planned, t, flags)?;
+    let current: BTreeSet<u64> = owned_filter_ids(&e)?.into_iter().collect();
+    let wanted: BTreeSet<&str> = wants.iter().chain(&boot_wants).map(|w| w.key.as_str()).collect();
+    let keep: BTreeMap<String, u64> = prev
+        .map(|p| {
+            p.keys
+                .iter()
+                .filter(|(k, id)| wanted.contains(k.as_str()) && current.contains(id))
+                .map(|(k, id)| (k.clone(), *id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let kept_ids: BTreeSet<u64> = keep.values().copied().collect();
+    let stale: Vec<u64> = current.difference(&kept_ids).copied().collect();
+    delete_ids(&e, &stale)?;
+    let main = add_wants(&e, wants, flags, &keep)?;
     txn.commit()?;
-    if plan.kill_switch {
-        add_boot_filters(&e);
+
+    let mut keys: BTreeMap<String, u64> = main.iter().cloned().collect();
+    let filter_ids = main.iter().map(|(_, id)| *id).collect();
+    if !boot_wants.is_empty() {
+        let run = || -> Result<Vec<(String, u64)>, String> {
+            let txn = Txn::begin(&e)?;
+            let added = add_wants(&e, boot_wants, FWPM_FILTER_FLAG_BOOTTIME, &keep)?;
+            txn.commit()?;
+            Ok(added)
+        };
+        match run() {
+            Ok(b) => keys.extend(b),
+            Err(err) => tracing::warn!("boot-time filters not added (persistent filters still apply): {err}"),
+        }
     }
+    drop(arena);
+    drop(boot_arena);
     Ok(Snapshot {
         tag: plan.tag(),
-        filter_ids: ids,
+        filter_ids,
         tunnel: t.clone(),
+        keys,
     })
-}
-
-/// Best effort: boot-time filters only support a subset of conditions and
-/// layers; the persistent set is the real protection once BFE runs.
-fn add_boot_filters(e: &Engine) {
-    let run = || -> Result<usize, String> {
-        let txn = Txn::begin(e)?;
-        let ids = add_all(
-            e,
-            &wfp::boot_filters(),
-            &TunnelIds::default(),
-            FWPM_FILTER_FLAG_BOOTTIME,
-        )?;
-        txn.commit()?;
-        Ok(ids.len())
-    };
-    match run() {
-        Ok(n) => tracing::debug!("added {n} boot-time filters"),
-        Err(e) => tracing::warn!("boot-time filters not added (persistent filters still apply): {e}"),
-    }
 }
 
 /// Every filter of `s` is still installed in Alizy's sublayer.

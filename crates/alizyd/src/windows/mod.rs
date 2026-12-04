@@ -61,8 +61,12 @@ impl WindowsAdapter {
 
     fn apply_locked(st: &mut State) -> Result<(), String> {
         let Some(plan) = st.plan.clone() else { return Ok(()) };
-        st.snapshot = None;
-        st.snapshot = Some(wfp::apply(&plan, &st.tunnel)?);
+        let prev = st.snapshot.take();
+        // WFP and route work is synchronous and can be long (persistent
+        // filters write the registry): keep it off the async worker's queue.
+        st.snapshot = Some(tokio::task::block_in_place(|| {
+            wfp::apply_diff(&plan, &st.tunnel, prev.as_ref())
+        })?);
         Ok(())
     }
 
@@ -91,7 +95,7 @@ impl WindowsAdapter {
                 )
             }
         };
-        self.routes.lock().unwrap().sync(&want)
+        tokio::task::block_in_place(|| self.routes.lock().unwrap().sync(&want))
     }
 }
 
@@ -143,23 +147,33 @@ impl PlatformAdapter for WindowsAdapter {
     async fn tunnel_down(&self, iface_name: &str) -> AdapterResult<()> {
         let mut errors = Vec::new();
         crate::egress::set_tunnel_index(None);
-        let mut st = self.st.lock().unwrap();
-        if let (Some(luid), Some(_)) = (st.tunnel.luid, st.dns.take()) {
-            if let Err(e) = dns::revert(luid) {
-                errors.push(format!("DNS restore: {e}"));
+        {
+            let mut st = self.st.lock().unwrap();
+            if let (Some(luid), Some(_)) = (st.tunnel.luid, st.dns.take()) {
+                if let Err(e) = dns::revert(luid) {
+                    errors.push(format!("DNS restore: {e}"));
+                }
+            }
+            st.tunnel = wfp::TunnelIds::default();
+            st.win = None;
+            errors.extend(self.sync_routes(&st));
+            if let Err(e) = Self::apply_locked(&mut st) {
+                errors.push(e);
             }
         }
-        st.tunnel = wfp::TunnelIds::default();
-        st.win = None;
-        errors.extend(self.sync_routes(&st));
-        if let Err(e) = Self::apply_locked(&mut st) {
-            errors.push(e);
-        }
-        drop(st);
         if let Err(e) = wireguard::remove(iface_name) {
             errors.push(e);
         }
-        if iface::luid_by_alias(iface_name).is_some() {
+        // Wintun adapters (SSH) go away asynchronously once tun2socks exits.
+        let mut gone = false;
+        for _ in 0..30 {
+            if iface::luid_by_alias(iface_name).is_none() {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if !gone {
             errors.push(format!("interface {iface_name} could not be removed"));
         }
         if errors.is_empty() {

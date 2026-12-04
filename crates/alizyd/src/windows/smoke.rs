@@ -281,3 +281,47 @@ fn secure_dir_replaces_a_junction_without_touching_its_target() {
     assert!(target.join("keep.txt").exists(), "the junction's target is untouched");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn reapplying_a_large_split_set_changes_only_the_difference() {
+    use alizy_core::split::DirectSets;
+    use std::net::Ipv4Addr;
+    if !enabled() {
+        return;
+    }
+    let _c = Cleanup;
+    let ranges = |n: u32| DirectSets {
+        v4: (0..n)
+            .map(|i| {
+                let a = Ipv4Addr::from(0x0A00_0000 + i * 256);
+                (a, Ipv4Addr::from(u32::from(a) + 255))
+            })
+            .collect(),
+        v6: vec![],
+    };
+    let pol = NetworkPolicy {
+        kill_switch: true,
+        allow_lan: false,
+        ..NetworkPolicy::default()
+    };
+    let tunnel = alizy_core::firewall::TunnelRules {
+        iface: "Alizy".into(),
+        endpoints: vec!["203.0.113.5:51820".parse().unwrap()],
+        ..Default::default()
+    };
+    let big = FirewallPlan::with_split(&pol, Some(tunnel.clone()), ranges(2000));
+    let s1 = wfp::apply_diff(&big, &wfp::TunnelIds::default(), None).unwrap();
+    let t = std::time::Instant::now();
+    let s2 = wfp::apply_diff(&big, &wfp::TunnelIds::default(), Some(&s1)).unwrap();
+    assert_eq!(s1.keys, s2.keys, "an unchanged plan keeps every filter");
+    eprintln!("no-op re-apply of {} filters: {:?}", s2.keys.len(), t.elapsed());
+    let bigger = FirewallPlan::with_split(&pol, Some(tunnel), ranges(2001));
+    let s3 = wfp::apply_diff(&bigger, &wfp::TunnelIds::default(), Some(&s2)).unwrap();
+    let new: Vec<_> = s3.keys.iter().filter(|(k, _)| !s2.keys.contains_key(*k)).collect();
+    assert_eq!(
+        new.len(),
+        3,
+        "one more range = its connect, accept and forward filters: {new:?}"
+    );
+    assert_eq!(wfp::owned_count().unwrap(), s3.keys.len());
+}
