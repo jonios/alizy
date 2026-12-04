@@ -40,7 +40,7 @@ mod server;
 mod socks_dns;
 #[cfg(any(target_os = "linux", windows))]
 mod sshcore;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(windows, test))]
 mod wgnt;
 #[cfg(windows)]
 mod windows;
